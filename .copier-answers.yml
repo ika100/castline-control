@@ -1,0 +1,15 @@
+# Changes here will be overwritten by Copier; AVOID EDITING MANUALLY
+_src_path: gh:ika100/sdlc-foundry/templates/service-python
+description: 'Control service: runs the sdlc-foundry dispatcher as a service, sign-in
+    and roles, API'
+docker_registry: ghcr.io/ika100
+github_org: ika100
+module_name: castline_control
+needs_database: none
+needs_migrations: false
+needs_observability: true
+owner_team: '@ika100'
+platform_marketplace_ref: main
+port: 8080
+project_name: castline-control
+python_version: '3.12'
