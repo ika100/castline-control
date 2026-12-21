@@ -1,5 +1,9 @@
 # castline-control
 
+> [!WARNING]
+> **Under construction, not ready for use.** Castline is being built in the open; nothing here works end to end yet.
+> There is **no license yet**: the code is visible but not licensed for reuse. A license follows once milestone M1 works.
+
 Control service: runs the sdlc-foundry dispatcher as a service, sign-in and roles, API
 
 Owned by @ika100.
