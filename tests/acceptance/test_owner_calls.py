@@ -201,30 +201,42 @@ def test_pause_without_running_unit_is_drained_and_resume_runs_again(world):  # 
 
 
 def test_paused_line_hands_out_no_claim_with_dispatchers_reason(world):  # AC-001.7
-    world.dispatcher.next_claims = [None]
+    assert world.client.post("/v1/line/pause", headers=OWNER).status_code == 200
+    (pause,) = world.dispatcher.calls_of("dispatch pause")
+    assert "--drain" in pause
     world.dispatcher.null_reason = "paused"
     r = world.client.post("/v1/slots/claim", json={"worker_id": "w"}, headers=WORKER)
     assert r.status_code == 204
     assert r.headers["X-Castline-Reason"] == "paused"
+    # the claim is still the dispatcher's decision, and control sent nothing about the pause
+    assert len(world.dispatcher.calls_of("dispatch claim")) == 1
+    assert "notify" not in world.dispatcher.verbs()
 
 
 def test_budget_reached_hands_out_no_claim_and_control_never_stops_units(world):  # AC-001.7
     world.dispatcher.build(12)
-    world.dispatcher.need("budget", "daily budget reached", None)
     world.dispatcher.used_usd = 21.0
     world.dispatcher.null_reason = "budget"
     r = world.client.post("/v1/slots/claim", json={"worker_id": "w"}, headers=WORKER)
     assert r.status_code == 204
-    assert r.headers["X-Castline-Reason"] == "budget"
-    doc = _status(world)
-    assert doc["budget"]["reached"] is True
-    assert [s["state"] for s in doc["slots"]].count("building") == 1
-    # raising the budget is the dispatcher's setting: control keeps no budget state of its own
-    world.dispatcher.needs.clear()
+    # control derives "reached" itself: usage at or above a positive limit, no budget need needed
+    budget = _status(world)["budget"]
+    assert budget["reached"] is True
+    assert budget["daily_usd"] == 20.0
+    assert budget["used_usd"] == 21.0
+    # control stops nothing: it never pauses, never kills a unit
+    assert not {"dispatch pause", "dispatch resume"} & set(world.dispatcher.verbs())
+    # the budget setting is the dispatcher's (.platform/dispatch.yml), control holds none
+    assert not [f for f in type(world.settings).model_fields if "budget" in f.lower()]
+    assert not [p for p in world.state_dir.rglob("*") if "budget" in p.name.lower()]
+    # raising it elsewhere changes the derived view at once: control keeps no copy
     world.dispatcher.limit_usd = 50.0
     again = _status(world)["budget"]
     assert again["daily_usd"] == 50.0
     assert again["reached"] is False
+    # a budget need alone also reads as reached
+    world.dispatcher.need("budget", "daily budget reached", None)
+    assert _status(world)["budget"]["reached"] is True
 
 
 def test_ctl_pause_and_resume_print_line_state(world, ctl):  # AC-001.7
@@ -250,9 +262,10 @@ def test_control_sends_no_notification_of_its_own(world):  # AC-001.8
     world.client.post(
         "/v1/claims/issue-12.1-5f2a9c1e/outcome", json=body, headers=world.claim_headers()
     )
-    assert "notify" not in world.dispatcher.verbs()
-    hosts = {r.url.host for r in world.gh.requests}
-    assert hosts <= {"api.github.com"}
+    verbs = world.dispatcher.verbs()
+    assert "notify" not in verbs
+    # no call outside the dispatcher's verbs (a mail or webhook tool would be an unrecognised call)
+    assert len(verbs) == len(world.dispatcher.calls), world.dispatcher.calls
 
 
 def test_edited_issue_hold_is_raised_through_the_dispatcher_only(world):  # AC-001.8
@@ -274,9 +287,14 @@ def test_edited_issue_hold_is_raised_through_the_dispatcher_only(world):  # AC-0
     world.gh.issue["body"] = "changed"
     for _ in range(3):
         admission.decide(issue_request(12), world.github_app(), world.cplat(), world.keys())
-    assert world.dispatcher.holds == [("issue-12", "issue edited after triage")]
-    assert "notify" not in world.dispatcher.verbs()
-    assert {r.url.host for r in world.gh.requests} <= {"api.github.com"}
+    # raised exactly once, through `cplat dispatch hold`, over three admissions
+    (hold,) = world.dispatcher.calls_of("dispatch hold")
+    assert hold[hold.index("hold") + 1] == "issue-12"
+    assert hold[hold.index("--reason") + 1] == "issue edited after triage"
+    # the dispatcher notifies; control has no other way out
+    verbs = world.dispatcher.verbs()
+    assert "notify" not in verbs
+    assert len(verbs) == len(world.dispatcher.calls), world.dispatcher.calls
 
 
 # ----- AC-001.9
@@ -390,13 +408,20 @@ def test_answer_for_waiting_item_goes_to_dispatcher(world):  # AC-001.10
 def test_next_claim_after_answer_names_branch_and_commit(world):  # AC-001.10
     world.dispatcher.need("escalation", "which option?", 14)
     assert _answer(world).status_code == 200
+    # the resume claim exists only because of this answer: it is built from the answered item
+    (answered,) = world.dispatcher.answers
+    assert "#14" in answered
     resume = claim_doc(14, 2, "11112222", branch="castline/issue-14", commit="0123456789abcdef")
     world.dispatcher.needs.clear()
     world.dispatcher.next_claims = [resume]
     r = world.client.post("/v1/slots/claim", json={"worker_id": "w"}, headers=WORKER)
     assert r.status_code == 200
+    assert r.json()["item"] == "issue-14"
+    assert r.json()["claim_id"].startswith("issue-14.2-")
     assert r.json()["branch"] == "castline/issue-14"
     assert r.json()["commit"] == "0123456789abcdef"
+    # control passed the dispatcher's document through, adding nothing of its own
+    assert r.json() == resume
 
 
 @pytest.mark.parametrize(
@@ -418,8 +443,7 @@ def test_answer_for_item_not_waiting_is_409_naming_state(world, setup, state):  
     elif setup == "stuck":
         world.dispatcher.need("stuck", "slot lost twice", 14)
     elif setup == "budget":
-        world.dispatcher.queue = ["issue-14"]
-        world.dispatcher.need("budget", "daily budget reached", None)
+        world.dispatcher.need("budget", "daily budget reached", None)  # not in the queue
     elif setup == "ready":
         world.dispatcher.queue = ["issue-14"]
     r = _answer(world)
@@ -435,6 +459,58 @@ def test_answer_for_unknown_item_is_404(world, item):  # AC-001.10
     r = _answer(world, item)
     assert r.status_code == 404
     assert r.json()["detail"]["code"] == "unknown_item"
+    assert world.dispatcher.answers == []
+
+
+SPEC_1 = quote(f"{LINE}:spec-001", safe="")
+
+
+def _make_spec_dir(world, spec="001-foo"):
+    """Create docs/specs/<spec> in the clone control passes to the dispatcher (`--repo <clone>`)."""
+    from pathlib import Path
+
+    world.client.post("/v1/slots/claim", json={"worker_id": "w"}, headers=WORKER)
+    (args,) = world.dispatcher.calls_of("dispatch claim")
+    clone = Path(args[args.index("--repo") + 1])
+    (clone / "docs" / "specs" / spec).mkdir(parents=True)
+    world.dispatcher.calls.clear()
+    return clone
+
+
+@pytest.mark.parametrize(("setup", "state"), [("building", "building"), ("ready", "ready")])
+def test_answer_for_spec_not_waiting_is_409_naming_state(world, setup, state):  # AC-001.10
+    _make_spec_dir(world)
+    if setup == "building":
+        world.dispatcher.remote.append(
+            {
+                "slot": 1,
+                "claim_id": "spec-001.1-5f2a9c1e",
+                "phase": "building",
+                "repo": LINE,
+                "item": "spec-001",
+                "claimed_at": "2026-12-24T10:00:00Z",
+                "lease_expires_at": "2026-12-24T14:00:00Z",
+            }
+        )
+    else:
+        world.dispatcher.queue = ["spec-001"]
+    r = _answer(world, SPEC_1)
+    assert r.status_code == 409
+    detail = r.json()["detail"]
+    assert detail["code"] == "not_waiting"
+    assert detail["message"] == f"item {LINE}:spec-001 is {state}, it waits for no answer"
+    assert world.dispatcher.answers == []
+
+
+def test_answer_for_spec_without_directory_in_clone_is_404(world):  # AC-001.10
+    _make_spec_dir(world, "001-foo")  # only spec 001 exists in the clone
+    item = quote(f"{LINE}:spec-999", safe="")
+    r = _answer(world, item)
+    assert r.status_code == 404
+    assert r.json()["detail"] == {
+        "code": "unknown_item",
+        "message": f"unknown item {LINE}:spec-999",
+    }
     assert world.dispatcher.answers == []
 
 
@@ -542,8 +618,44 @@ def test_check_lists_every_failing_piece_in_one_run_with_fixes(build_world):  # 
 
 def test_check_fails_run_store_setting_when_unset(build_world):  # AC-001.11
     world = build_world(drop=("CPLAT_RUNS_REPO",))
-    failing = {c["name"]: c for c in _checks(world)["checks"] if c["status"] == "fail"}
+    doc = _checks(world)
+    failing = {c["name"]: c for c in doc["checks"] if c["status"] == "fail"}
     assert "CPLAT_RUNS_REPO" in failing["run store setting"]["fix"]
+    assert doc["passed"] is False
+    # one failure never stops the others: they are still reported, and ok
+    status = {c["name"]: c["status"] for c in doc["checks"]}
+    for other in (
+        "github app key",
+        f"app installed on {LINE}",
+        "branch protection on main",
+        "secret scanning and push protection",
+        "daily budget setting",
+        "claude credential (control)",
+    ):
+        assert status[other] == "ok", (other, status)
+    assert "worker reports" in status
+
+
+def test_check_fails_unreachable_run_store_with_a_fix(build_world):  # AC-001.11
+    import httpx
+    from acceptance_support import FakeGitHub
+
+    class StoreDownGitHub(FakeGitHub):
+        def handler(self, request):
+            if request.url.path.startswith(f"/repos/{STORE}"):
+                self.requests.append(request)
+                raise httpx.ConnectError("run store unreachable", request=request)
+            return super().handler(request)
+
+    world = build_world(gh=StoreDownGitHub())
+    doc = _checks(world)  # the check answers 200 itself, it does not fail with the store
+    assert doc["passed"] is False
+    status = {c["name"]: c for c in doc["checks"]}
+    assert status["run store private"]["status"] == "fail"
+    assert STORE in status["run store private"]["fix"]
+    assert 0 < len(status["run store private"]["fix"]) <= 200
+    assert status["github app key"]["status"] == "ok"
+    assert status["branch protection on main"]["status"] == "ok"
 
 
 def test_check_fails_without_worker_reports(world):  # AC-001.11

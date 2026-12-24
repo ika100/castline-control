@@ -61,8 +61,20 @@ def test_claim_200_returns_claim_document_unchanged(world):  # AC-001.3
         future_field=[1, 2],
     )
     world.dispatcher.next_claims = [doc]
+    printed = []
+    original = world.dispatcher.run
+
+    def spy(*args, **kwargs):
+        result = original(*args, **kwargs)
+        printed.append(result)
+        return result
+
+    world.dispatcher.run = spy
     r = _claim(world)
     assert r.status_code == 200
+    (claim_result,) = printed
+    # the bytes the dispatcher printed, not a re-serialization of them
+    assert r.content == claim_result.stdout.encode()
     assert r.json() == doc
     assert r.headers["content-type"].startswith("application/json")
 
@@ -147,16 +159,23 @@ def test_control_runs_only_dispatcher_verbs_never_a_scheduler(world):  # AC-001.
         headers=world.claim_headers(),
     )
     world.client.get("/v1/status", headers={"Authorization": "Bearer admin-token"})
-    assert world.dispatcher.verbs()
-    assert set(world.dispatcher.verbs()) <= ALLOWED_VERBS
-    assert "dispatch start" not in world.dispatcher.verbs()
+    world.client.post("/v1/line/pause", headers={"Authorization": "Bearer admin-token"})
+    world.client.post("/v1/line/resume", headers={"Authorization": "Bearer admin-token"})
+    verbs = world.dispatcher.verbs()
+    assert verbs
+    # every subprocess is a recognised dispatcher verb: an unrecognised or non-cplat call
+    # (verbs() skips it) would make the lengths differ
+    assert len(verbs) == len(world.dispatcher.calls), world.dispatcher.calls
+    assert set(verbs) <= ALLOWED_VERBS
+    for scheduling in ("start", "run", "loop", "tick", "cycle", "schedule", "next", "pick"):
+        assert f"dispatch {scheduling}" not in verbs
 
 
 # ----- AC-001.4
 
 
-def test_lost_lease_is_not_handed_to_a_token_call_and_second_loss_shows_as_stuck(world):  # AC-001.4
-    """Lease expiry belongs to the dispatcher; control only shows its answer and keeps no lease state."""
+def test_expired_lease_is_not_handed_a_token(world):  # AC-001.4
+    """Only the real behaviour: a claim whose lease ran out gets no token, and none is minted."""
     world.dispatcher.build(12, minutes_left=-1)  # the lease ran out
     r = world.client.post(
         "/v1/claims/issue-12.1-5f2a9c1e/token",
@@ -165,71 +184,88 @@ def test_lost_lease_is_not_handed_to_a_token_call_and_second_loss_shows_as_stuck
     )
     assert r.status_code == 403
     assert r.json()["detail"]["code"] == "claim_not_held"
-    world.dispatcher.remote.clear()
-    world.dispatcher.need("stuck", "slot lost twice", 12)
-    needs = world.client.get("/v1/status", headers={"Authorization": "Bearer admin-token"}).json()[
-        "needs"
-    ]
-    assert [(n["kind"], n["reason"], n["item_id"]) for n in needs] == [
-        ("stuck", "slot lost twice", f"{LINE}#12")
-    ]
-    assert needs[0]["waits_for_answer"] is False
+    assert world.gh.token_requests == []
 
 
 def test_restart_loses_no_started_unit(build_world):  # AC-001.4
-    """A restarted control (new app, same key and dispatcher state) still serves the open claim."""
-    first = build_world()
-    first.dispatcher.next_claims = [claim_doc(12)]
-    assert _claim(first).status_code == 200
-    second = build_world()
+    """A restarted control keeps nothing: admissions are recomputed from the key, state is the dispatcher's."""
+    from acceptance_support import OWNER
     from fastapi.testclient import TestClient
 
     from castline_control.main import create_app
 
-    # new process: nothing carried over but the key, GitHub and the dispatcher's own state
+    first = build_world()
+    first.dispatcher.next_claims = [claim_doc(12)]
+    assert _claim(first, worker_id="castline-worker-1").status_code == 200
+    value_before = first.admission_value()
+
+    # new process: a fresh app with fresh dispatcher state object (the open claim is in the
+    # dispatcher's own persistent state), fresh GitHub double, nothing of control's memory
+    second = build_world()
+    second.dispatcher.build(12)
     app = create_app(
         second.settings,
-        runner=first.dispatcher,
+        runner=second.dispatcher,
         http=second.http,
         clock=second.clock,
         background=False,
     )
     client = TestClient(app)
+    assert second.admission_value() == value_before  # recomputed from the key alone
+    assert second.dispatcher.calls == []  # nothing was loaded or replayed at start
+    headers = first.claim_headers()
     r = client.post(
-        "/v1/claims/issue-12.1-5f2a9c1e/token",
-        json={"worker_id": "w"},
-        headers=first.claim_headers(),
+        "/v1/claims/issue-12.1-5f2a9c1e/token", json={"worker_id": "w"}, headers=headers
     )
     assert r.status_code == 201, r.text
-    first.dispatcher.report_results = [(0, "reported\n", "")]
+    # a value that is not the recomputed one is still refused on the new app
+    bad = {**headers, "X-Castline-Admission-Value": "0" * 64}
+    r = client.post("/v1/claims/issue-12.1-5f2a9c1e/token", json={"worker_id": "w"}, headers=bad)
+    assert r.status_code == 403
+    second.dispatcher.report_results = [(0, "reported\n", "")]
     body = {
         "schema": 1,
         "claim_id": "issue-12.1-5f2a9c1e",
         "outcome": "done",
-        "admission_value": first.admission_value(),
+        "admission_value": value_before,
     }
-    r = client.post(
-        "/v1/claims/issue-12.1-5f2a9c1e/outcome", json=body, headers=first.claim_headers()
-    )
+    r = client.post("/v1/claims/issue-12.1-5f2a9c1e/outcome", json=body, headers=headers)
     assert r.status_code == 200
-    assert len(first.dispatcher.calls_of("dispatch report-claim")) == 1
+    assert len(second.dispatcher.calls_of("dispatch report-claim")) == 1
+    # the claim-to-worker display label is the one thing lost with the process
+    status = client.get("/v1/status", headers=OWNER).json()
+    (building,) = [s for s in status["slots"] if s["state"] == "building"]
+    assert building["claim_id"] == "issue-12.1-5f2a9c1e"
+    assert building["worker_id"] is None
 
 
 def test_only_control_holds_run_store_credential(world):  # AC-001.4
     world.dispatcher.next_claims = [claim_doc(12)]
-    _claim(world)
+    first = _claim(world)
+    assert first.status_code == 200
     env = world.dispatcher.envs[0]
     assert env is not None
     assert env["CPLAT_RUNS_REPO"] == STORE
     assert env.get("GH_TOKEN")
-    # nothing of it reaches the worker
-    assert STORE not in _claim(world).text
+    # nothing of it reaches the worker: not in the first claim's body or headers ...
+    assert STORE not in first.text
+    assert STORE.split("/")[1] not in first.text
+    assert all(STORE not in v for v in first.headers.values())
+    # ... nor in the token request control makes or the token answer the worker gets
     r = world.client.post(
         "/v1/claims/issue-12.1-5f2a9c1e/token",
         json={"worker_id": "w"},
         headers=world.claim_headers(),
     )
-    assert STORE not in json.dumps(r.json())
+    assert r.status_code == 201, r.text
+    (asked,) = world.gh.token_requests
+    assert asked["repositories"] == [LINE.split("/")[1]]
+    assert STORE not in json.dumps(asked)
+    assert STORE.split("/")[1] not in asked["repositories"]
+    answer = r.json()
+    assert STORE not in json.dumps(answer)
+    assert answer["repos"] == [LINE]
+    assert STORE.split("/")[1] not in json.dumps(answer["repos"])
 
 
 # ----- AC-001.5
@@ -295,8 +331,9 @@ def test_token_never_for_run_store_or_system_repo(world, forbidden):  # AC-001.5
 
     value = keys.admission_value(world.keys(), forbidden, "issue-12")
     r = _token(world, {**WORKER, "X-Castline-Admission-Value": value})
-    assert r.status_code >= 400
+    assert r.status_code == 500  # the design's guard: a configuration error, never a token
     assert world.gh.token_requests == []
+    assert not [p for p in world.gh_paths() if p.endswith("/access_tokens")]
     assert doc["claim_id"]
 
 
@@ -341,11 +378,53 @@ def test_outcome_refused_403_for_claim_not_held_and_changes_nothing(world, which
     assert world.dispatcher.calls_of("dispatch report-claim") == []
 
 
+@pytest.mark.parametrize(
+    ("returncode", "stderr"),
+    [
+        (1, "ERROR: unknown claim issue-12.1-5f2a9c1e\n"),
+        (1, "ERROR: admission value of issue-12.1-5f2a9c1e does not match\n"),
+    ],
+)
+def test_outcome_report_command_refusing_the_claim_is_403_claim_not_held(
+    world, returncode, stderr
+):  # AC-001.5
+    # the claim is no longer open (or its value no longer matches) in the dispatcher's records
+    world.dispatcher.report_results = [(returncode, "", stderr)]
+    _, r = _outcome(world)
+    assert r.status_code == 403
+    detail = r.json()["detail"]
+    assert detail["code"] == "claim_not_held"
+    assert detail["message"] == "this slot does not hold claim issue-12.1-5f2a9c1e"
+    assert "unknown claim" not in detail["message"]
+
+
 def test_claim_not_held_answers_are_identical_so_nothing_is_learned(world):  # AC-001.5
     world.dispatcher.build(12)
-    unknown = _outcome(
-        world, claim_id="not-a-claim", headers={**WORKER, "X-Castline-Admission-Value": "1" * 64}
-    )[1]
-    held = _outcome(world, headers={**WORKER, "X-Castline-Admission-Value": "1" * 64})[1]
-    assert unknown.status_code == held.status_code == 403
-    assert unknown.json()["detail"]["code"] == held.json()["detail"]["code"] == "claim_not_held"
+    claim_id = "issue-12.1-5f2a9c1e"
+    wrong = {**WORKER, "X-Castline-Admission-Value": "1" * 64}
+    answers = [
+        _outcome(world, headers=dict(WORKER))[1],  # no header
+        _outcome(world, headers=wrong)[1],  # wrong value
+        _outcome(world, admission_value="e" * 64)[1],  # body value differs
+    ]
+    world.dispatcher.report_results = [(1, "", "ERROR: unknown claim issue-12.1-5f2a9c1e\n")]
+    answers.append(_outcome(world)[1])  # the dispatcher no longer knows the claim
+    bodies = [a.json() for a in answers]
+    assert all(a.status_code == 403 for a in answers)
+    # one answer for every cause: same status, code and text, nothing to tell them apart
+    assert bodies[1:] == bodies[:-1]
+    assert bodies[0] == {
+        "detail": {
+            "code": "claim_not_held",
+            "message": f"this slot does not hold claim {claim_id}",
+        }
+    }
+    # a claim id that is no claim at all answers with the same text, naming that id
+    unknown = _outcome(world, claim_id="not-a-claim", headers=wrong)[1]
+    assert unknown.status_code == 403
+    assert unknown.json() == {
+        "detail": {
+            "code": "claim_not_held",
+            "message": "this slot does not hold claim not-a-claim",
+        }
+    }

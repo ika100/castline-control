@@ -71,17 +71,26 @@ def test_label_by_non_writer_is_declined(world, who):  # AC-001.1
     assert world.dispatcher.holds == []
 
 
-def test_declined_item_gets_no_claim_and_takes_no_slot(world):  # AC-001.1
-    world.dispatcher.next_claims = [None]
-    world.dispatcher.null_reason = "declined by admission"
-    r = world.client.post(
-        "/v1/slots/claim",
-        json={"worker_id": "w1"},
-        headers={"Authorization": "Bearer worker-secret"},
-    )
-    assert r.status_code == 204
-    assert r.headers["X-Castline-Reason"] == "declined by admission"
+@pytest.mark.parametrize("case", ["non_writer", "unapproved_spec"])
+def test_declined_item_gets_no_claim_and_takes_no_slot(world, case):  # AC-001.1
+    # the castline-admit path: stdin request -> admission.decide -> a decline with a reason
+    if case == "non_writer":
+        world.gh.triager = "reader"
+        request = issue_request(12)
+    else:
+        world.gh.spec_status["001-foo"] = "draft"
+        request = spec_request("001-foo")
+    verdict = _decide(world, request)
+    assert verdict.admit is False
+    assert verdict.value is None  # no admission value, so no claim can be booked
+    assert verdict.issue is None
+    assert verdict.reason
+    # a decline is no attempt: control booked nothing, held nothing, froze nothing
+    assert world.dispatcher.calls == []
     assert world.dispatcher.remote == []
+    assert world.dispatcher.holds == []
+    assert world.gh.posted_comments() == []
+    assert "castline-frozen" not in world.gh.labels
 
 
 def test_freeze_comment_roundtrip_and_tamper(world):  # AC-001.1
