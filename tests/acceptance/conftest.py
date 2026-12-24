@@ -104,9 +104,8 @@ def build_world(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, pem: str) -> Ca
         for k in drop:
             monkeypatch.delenv(k, raising=False)
 
-        from castline_control.settings import Settings
-
         from castline_control.main import create_app
+        from castline_control.settings import Settings
 
         settings = Settings()
         dispatcher = FakeDispatcher()
