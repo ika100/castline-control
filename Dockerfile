@@ -23,6 +23,24 @@ LABEL org.opencontainers.image.source="https://github.com/ika100/castline-contro
 # image scan blocks fixable HIGH/CRITICAL findings, and a rebuild of the same base tag would not pick them up.
 RUN apt-get update && apt-get upgrade -y --no-install-recommends && rm -rf /var/lib/apt/lists/*
 
+# Tooling the pinned dispatcher's verbs need: git, gh (GitHub apt repo, pinned major), node + Claude CLI, uv.
+ARG GH_VERSION_GLOB="2.*"
+ARG CLAUDE_CODE_VERSION=2.1.0
+ARG SDLC_FOUNDRY_REF=v6.0.0
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl gnupg git nodejs npm \
+    && curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg -o /usr/share/keyrings/githubcli-archive-keyring.gpg \
+    && echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" > /etc/apt/sources.list.d/github-cli.list \
+    && apt-get update && apt-get install -y --no-install-recommends "gh=${GH_VERSION_GLOB}" \
+    && npm install -g "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" && npm cache clean --force \
+    && pip install --no-cache-dir uv \
+    && rm -rf /var/lib/apt/lists/*
+
+# Pinned sdlc-foundry release: the dispatcher (cplat) runs from this checkout.
+RUN git clone --depth 1 --branch "${SDLC_FOUNDRY_REF}" https://github.com/ika100/sdlc-foundry /opt/sdlc-foundry \
+    && rm -rf /opt/sdlc-foundry/.git \
+    && printf '#!/bin/sh\ncd /opt/sdlc-foundry || exit 1\nexec scripts/uv-script.sh scripts/cplat/cplat.py "$@"\n' > /usr/local/bin/cplat \
+    && chmod 0755 /usr/local/bin/cplat
+
 # Fixed numeric IDs: Kubernetes cannot verify runAsNonRoot for a named user.
 RUN groupadd -r -g 10001 app && useradd -r -u 10001 -g app -d /app -s /usr/sbin/nologin app
 
@@ -35,6 +53,17 @@ ENV PATH="/app/.venv/bin:$PATH" \
     PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     PORT=8080
+
+ENV TZ=UTC \
+    CPLAT_PLATFORM=/opt/sdlc-foundry \
+    UV_CACHE_DIR=/opt/uv-cache \
+    CASTLINE_STATE_DIR=/var/lib/castline
+
+RUN mkdir -p /var/lib/castline /opt/uv-cache && chown 10001:10001 /var/lib/castline \
+    && chmod -R a+rX /opt/sdlc-foundry
+
+# Warm uv's environment for cplat so the read-only runtime needs no download; cache stays readable by uid 10001.
+RUN cplat --version && chmod -R a+rX /opt/uv-cache
 
 USER 10001:10001
 
