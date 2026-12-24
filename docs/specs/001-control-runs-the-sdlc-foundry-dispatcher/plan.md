@@ -17,6 +17,7 @@ tasks:
     covers: [AC-001.9, AC-001.11]
     parallel_safe: true
     depends_on: []
+    done: true
   - id: t3
     title: Subprocess runner, cplat verb wrappers and line repo sync
     files: [src/castline_control/runner.py, src/castline_control/cplat.py, src/castline_control/repo_sync.py, tests/unit/test_runner.py, tests/unit/test_cplat.py, tests/unit/test_repo_sync.py]
@@ -77,6 +78,7 @@ tasks:
     covers: [AC-001.3, AC-001.4]
     parallel_safe: true
     depends_on: []
+    done: true
   - id: g1
     title: Wire control's secrets, env, notify.yaml, state volume, single replica and in-cluster-only Service
     repo: ika100/castline-gitops

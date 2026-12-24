@@ -38,7 +38,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
 # Pinned sdlc-foundry release: the dispatcher (cplat) runs from this checkout.
 RUN git clone --depth 1 --branch "${SDLC_FOUNDRY_REF}" https://github.com/ika100/sdlc-foundry /opt/sdlc-foundry \
     && rm -rf /opt/sdlc-foundry/.git \
-    && printf '#!/bin/sh\ncd /opt/sdlc-foundry || exit 1\nexec scripts/uv-script.sh scripts/cplat/cplat.py "$@"\n' > /usr/local/bin/cplat \
+    && printf '#!/bin/sh\ncd /opt/sdlc-foundry || exit 1\nexec bash scripts/uv-script.sh scripts/cplat/cplat.py "$@"\n' > /usr/local/bin/cplat \
     && chmod 0755 /usr/local/bin/cplat
 
 # Fixed numeric IDs: Kubernetes cannot verify runAsNonRoot for a named user.
@@ -63,7 +63,7 @@ RUN mkdir -p /var/lib/castline /opt/uv-cache && chown 10001:10001 /var/lib/castl
     && chmod -R a+rX /opt/sdlc-foundry
 
 # Warm uv's environment for cplat so the read-only runtime needs no download; cache stays readable by uid 10001.
-RUN cplat --version && chmod -R a+rX /opt/uv-cache
+RUN cplat platform versions && chown -R 10001:10001 /opt/uv-cache
 
 USER 10001:10001
 
