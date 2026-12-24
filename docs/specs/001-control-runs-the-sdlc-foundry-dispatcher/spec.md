@@ -2,7 +2,7 @@
 spec_id: 001-control-runs-the-sdlc-foundry-dispatcher
 title: Control runs the sdlc-foundry dispatcher for two remote slots, gates admission, carries claims and outcomes, mints
   unit tokens, owner API
-status: approved
+status: building
 priority: P1
 shape: service-python
 parent: ika100/castline-gitops:001-m1-one-owner-s-server
@@ -293,3 +293,4 @@ calls http://localhost:8080 inside the pod; the owner reaches it with the `castl
 
 - 2026-12-24 created from the system plan, with its criteria (spec 147)
 - 2026-12-24 approved
+- 2026-12-24 building
