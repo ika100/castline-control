@@ -24,12 +24,14 @@ tasks:
     covers: [AC-001.3, AC-001.4, AC-001.7]
     parallel_safe: true
     depends_on: [t2]
+    done: true
   - id: t4
     title: GitHub App client (installation and unit tokens, user admin check) and admission keys
     files: [src/castline_control/github_app.py, src/castline_control/keys.py, tests/unit/test_github_app.py, tests/unit/test_keys.py]
     covers: [AC-001.5, AC-001.9]
     parallel_safe: true
     depends_on: [t1, t2]
+    done: true
   - id: t5
     title: Admission step castline-admit with signed freeze comments and the edited-issue hold
     files: [src/castline_control/freeze.py, src/castline_control/admission.py, src/castline_control/admit_cli.py, tests/unit/test_freeze.py, tests/unit/test_admission.py, tests/unit/test_admit_cli.py]
@@ -66,6 +68,7 @@ tasks:
     covers: [AC-001.6, AC-001.9, AC-001.10, AC-001.11]
     parallel_safe: true
     depends_on: [t1]
+    done: true
   - id: t11
     title: Wire create_app, routers, lifespan and readiness; contract fixtures; read-only API smoke test
     files: [src/castline_control/main.py, tests/conftest.py, tests/test_smoke_api.py]
