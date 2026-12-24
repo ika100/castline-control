@@ -10,6 +10,7 @@ tasks:
     covers: []
     parallel_safe: true
     depends_on: []
+    done: true
   - id: t2
     title: Settings, error envelope, worker report store and slot labels
     files: [src/castline_control/settings.py, src/castline_control/errors.py, src/castline_control/worker_reports.py, src/castline_control/slot_labels.py, src/castline_control/api/__init__.py, docs/env-vars.md, tests/unit/test_settings.py, tests/unit/test_errors.py, tests/unit/test_worker_reports.py]
