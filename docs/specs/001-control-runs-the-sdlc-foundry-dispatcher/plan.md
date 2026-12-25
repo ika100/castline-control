@@ -38,18 +38,21 @@ tasks:
     covers: [AC-001.1, AC-001.2]
     parallel_safe: true
     depends_on: [t3, t4]
+    done: true
   - id: t6
     title: Worker API - claim, outcome, token, checks
     files: [src/castline_control/worker_auth.py, src/castline_control/api/worker.py, tests/unit/test_worker_api.py]
     covers: [AC-001.3, AC-001.4, AC-001.5]
     parallel_safe: true
     depends_on: [t2, t3, t4]
+    done: true
   - id: t7
     title: Owner API - sign-in guard, status view, pause, resume, answer
     files: [src/castline_control/owner_auth.py, src/castline_control/items.py, src/castline_control/status_view.py, src/castline_control/api/owner.py, tests/unit/test_owner_auth.py, tests/unit/test_items.py, tests/unit/test_status_view.py, tests/unit/test_owner_api.py]
     covers: [AC-001.6, AC-001.7, AC-001.9, AC-001.10]
     parallel_safe: true
     depends_on: [t2, t3, t4]
+    done: true
   - id: t8
     title: Install check GET /v1/check
     files: [src/castline_control/install_check.py, src/castline_control/api/check.py, tests/unit/test_install_check.py]
