@@ -2,7 +2,7 @@
 spec_id: 001-control-runs-the-sdlc-foundry-dispatcher
 title: Control runs the sdlc-foundry dispatcher for two remote slots, gates admission, carries claims and outcomes, mints
   unit tokens, owner API
-status: building
+status: done
 priority: P1
 shape: service-python
 parent: ika100/castline-gitops:001-m1-one-owner-s-server
@@ -298,3 +298,4 @@ calls http://localhost:8080 inside the pod; the owner reaches it with the `castl
 - 2026-12-25 amended AC-001.8 to control-only behaviour (owner's decision): for github and slack alike control writes a notify.yaml enabling stuck, hold and budget and nothing that makes pause, start or merge notify; delivery once per item and reason is left to sdlc-foundry spec 264 and M1 drills D1 and D5
 - 2026-12-25 approved; the old plan is plan.v1.md
 - 2026-12-25 building
+- 2026-12-25 done
