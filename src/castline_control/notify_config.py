@@ -51,7 +51,8 @@ ALL_EVENTS = (
     "hold",
 )
 
-assert not set(INSTANT_EVENTS) & set(NEVER_ON)  # noqa: S101 - import-time invariant
+if set(INSTANT_EVENTS) & set(NEVER_ON):
+    raise RuntimeError("INSTANT_EVENTS and NEVER_ON overlap")
 
 
 def notify_yaml(mode: str) -> str:
