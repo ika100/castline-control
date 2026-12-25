@@ -53,10 +53,17 @@
   Spec 264 dedups the same item and reason, so the owner is notified once. To keep a cleared hold from coming back on
   the next sweep, control's App writes a signed "held" marker comment naming the live SHA-256 it held for; a live text
   with a marker already holds nothing again. After a clear, claims carry the frozen text (the admission answer's `issue`).
-- **Notifications are sdlc-foundry's only** (AC-001.8). The dispatcher sends `budget`, `stuck` and `hold` in its own
-  passes (claim, report, status). A line repo with `.platform-app.yml` leaves `escalation` and `answer` to the system
-  notifier, so the ticker runs `cplat notify --once --repo-dir <clone of the line repo's system repo>` (its
-  `gitops_apps[0]`). Control builds no message and has no channel code. `notify.yaml` is mounted by gitops.
+- **Delivery of notifications is sdlc-foundry's; control only writes `notify.yaml`** (AC-001.8). At startup
+  (`create_app` with `background=True`, before the lifespan starts anything) `notify_config.write_notify_config` writes
+  `$XDG_CONFIG_HOME/sdlc-foundry/notify.yaml` from `CASTLINE_NOTIFY`. For `github` and `slack` alike `stuck`, `hold`
+  and `budget` are `instant` on the configured channel (`escalation`, `answer` and sdlc-foundry's other instant kinds
+  may be on too); every event key is one of sdlc-foundry's own kinds, so control adds no kind of its own; and no kind
+  that fires on the owner's pause, a unit's start or a merge (sdlc-foundry has no pause or start kind; `run-done` and
+  `done-on-its-own` report a finished unit) is enabled on any channel. The dispatcher sends `budget`, `stuck` and `hold`
+  in its own passes (claim, report, status), and the ticker runs `cplat notify --once --repo-dir <clone of the line
+  repo's system repo>` (its `gitops_apps[0]`) for `escalation` and `answer`. Control builds no message and has no
+  channel code. One notification per item and reason is sdlc-foundry's behaviour (its spec 264 tests, M1 drills D1 and
+  D5); this repo tests the file control writes, not the delivery.
 - **`item_id` in the API is `<owner/name>#<N>` for an issue and `<owner/name>:spec-<NNN>` for a spec**, built from
   `items[].object` (`repo` plus `issue` or `spec`) of `cplat needs --json` and from the claim's `repo` and `item`. The
   contract's "as `cplat needs --json` shows it" names the source; the needs `id` itself (`hold:<repo>:<key>:<hash>`)
