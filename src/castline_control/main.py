@@ -26,6 +26,7 @@ from .github_app import GitHubApp
 from .keys import derive
 from .logging_config import configure_logging
 from .metrics import MetricsMiddleware
+from .notify_config import write_notify_config
 from .repo_sync import RepoSync
 from .runner import Runner, SubprocessRunner
 from .settings import Settings
@@ -79,6 +80,12 @@ def create_app(
     runner = runner or SubprocessRunner()
     clock = clock or _utc_now
     http = http or httpx.Client(base_url=GITHUB_API)
+    if background:
+        write_notify_config(settings)
+        if len(settings.repos) > 1:
+            log.warning(
+                "extra_repos_ignored", serving=settings.repos[0], ignored=settings.repos[1:]
+            )
 
     github = GitHubApp(
         http,

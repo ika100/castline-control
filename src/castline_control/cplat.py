@@ -55,6 +55,8 @@ def call_env(
         env["CLAUDE_CODE_OAUTH_TOKEN"] = settings.claude_code_oauth_token
     if settings.xdg_config_home:
         env["XDG_CONFIG_HOME"] = settings.xdg_config_home
+    if settings.slack_webhook_url and (settings.castline_notify or "").strip().lower() == "slack":
+        env["CPLAT_SLACK_WEBHOOK_CASTLINE"] = settings.slack_webhook_url  # channel "#castline"
     env["GIT_CONFIG_COUNT"] = "1"
     env["GIT_CONFIG_KEY_0"] = "credential.https://github.com.helper"
     env["GIT_CONFIG_VALUE_0"] = "!gh auth git-credential"

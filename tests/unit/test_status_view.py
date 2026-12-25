@@ -11,7 +11,7 @@ REPO = "o/r"
 
 
 def _settings(**kw: Any) -> Settings:
-    return Settings(castline_line_repo=REPO, **kw)
+    return Settings(castline_repos=REPO, **kw)
 
 
 def _status(**kw: Any) -> dict[str, Any]:

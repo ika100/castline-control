@@ -54,7 +54,7 @@ def env(pem: str, tmp_path: Path) -> SimpleNamespace:
         system_repo=s.SYSTEM,
     )
     settings = Settings(
-        castline_line_repo=s.LINE,
+        castline_repos=s.LINE,
         cplat_runs_repo=s.STORE,
         castline_state_dir=tmp_path,
         _env_file=None,

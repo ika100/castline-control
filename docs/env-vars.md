@@ -23,7 +23,10 @@ Configuration is read exclusively from environment variables. Defaults below are
 
 | Variable | Default | Description |
 |---|---|---|
-| `CASTLINE_LINE_REPO` | _(required)_ | `owner/name` of the line repo. |
+| `CASTLINE_REPOS` | _(required)_ | Comma-separated `owner/name` line repos. M1 serves the first and logs a warning for the rest. |
+| `CASTLINE_DAILY_BUDGET_USD` | _(unset)_ | Daily budget set by the system; not read by control (the dispatcher owns budget state, AC-001.7). |
+| `CASTLINE_NOTIFY` | _(unset)_ | `github` or `slack`. At startup control writes `sdlc-foundry/notify.yaml` under `XDG_CONFIG_HOME` from it (GitHub notification issues; `slack` adds Slack). Unset: no file. |
+| `SLACK_WEBHOOK_URL` | _(unset)_ | Only with `CASTLINE_NOTIFY=slack`; passed to `cplat` as `CPLAT_SLACK_WEBHOOK_CASTLINE`, never written to the file. |
 | `CASTLINE_SYSTEM_REPO` | _(required)_ | System repo whose admins are the owners. |
 | `CPLAT_RUNS_REPO` | _(required)_ | Private run store repo. |
 | `CASTLINE_GITHUB_APP_ID` | _(required)_ | GitHub App id. |
@@ -31,9 +34,9 @@ Configuration is read exclusively from environment variables. Defaults below are
 | `CASTLINE_WORKER_AUTH` | _(required)_ | Shared bearer token for workers. |
 | `CLAUDE_CODE_OAUTH_TOKEN` | _(required)_ | Claude Code token, passed to `cplat`. |
 | `CASTLINE_CLAUDE_EXPIRES_AT` | _(unset)_ | Expiry of the Claude token, RFC 3339. |
-| `CASTLINE_STATE_DIR` | `/var/lib/castline` | Volume root with `xdg-state/`, `clones/`, `workers/`, `outcomes/`. |
+| `CASTLINE_STATE_DIR` | `/var/lib/castline` | Writable emptyDir root with `xdg-state/`, `clones/`, `workers/`, `outcomes/`; rebuilt from GitHub and the run store after a restart. |
 | `CASTLINE_TICK_SECONDS` | `60` | Seconds between dispatcher ticks. |
-| `XDG_CONFIG_HOME` | _(unset)_ | Config home passed to `cplat`. |
+| `XDG_CONFIG_HOME` | _(unset)_ | Config home passed to `cplat`; writable emptyDir `/etc/castline/config` in the system. |
 | `CPLAT_SLACK_WEBHOOK_<CHANNEL>` | _(unset)_ | Slack webhook per channel, passed through to `cplat`. |
 | `CPLAT_SMTP_PASSWORD` | _(unset)_ | SMTP password, passed through to `cplat`. |
 

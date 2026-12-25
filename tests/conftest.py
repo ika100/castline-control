@@ -100,7 +100,7 @@ def app_pem() -> str:
 def castline_settings(tmp_path: Path, app_pem: str) -> Settings:
     """A fully configured Settings whose state directory holds the line clone."""
     settings = Settings(
-        castline_line_repo=LINE,
+        castline_repos=LINE,
         castline_system_repo=SYSTEM,
         cplat_runs_repo=STORE,
         castline_github_app_id="4242",

@@ -76,7 +76,9 @@ class GitHubApp:
         self._app_id = app_id
         self._pem = pem
         self._clock = clock
-        self.line_repo = line_repo or os.environ.get("CASTLINE_LINE_REPO")
+        self.line_repo = line_repo or (
+            (os.environ.get("CASTLINE_REPOS") or "").split(",")[0].strip() or None
+        )
         self.runs_repo = runs_repo or os.environ.get("CPLAT_RUNS_REPO")
         self.system_repo = system_repo or os.environ.get("CASTLINE_SYSTEM_REPO")
         self._control: tuple[str, datetime] | None = None

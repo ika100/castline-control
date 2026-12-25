@@ -16,18 +16,19 @@
 - **Pause is `cplat dispatch pause --drain`.** A plain `pause` stops a running local unit at its next stop; `--drain`
   is the mode the spec describes: no new claim, running units run to their end (AC-001.7). `line_state` is derived
   per request: `paused` null → `running`; non-null with a building remote claim → `paused`; else `paused, drained`.
-- **One line repo per control instance (`CASTLINE_LINE_REPO`).** The dispatcher's state, slots, ledger and daily budget
-  are per repository (`--repo DIR`). One daily budget, one status `budget` object and two slots across several repos
-  would need control to hold budget or slot state, which AC-001.7 forbids. See BLOCKER in the report; the plan builds
-  the one-repo line.
+- **One served line repo per control instance (`CASTLINE_REPOS`, comma-separated; the first is served).** The
+  dispatcher's state, slots, ledger and daily budget are per repository (`--repo DIR`). One daily budget, one status
+  `budget` object and two slots across several repos would need control to hold budget or slot state, which AC-001.7
+  forbids. The system wires the variable as a list; control serves the first and warns about the rest.
 - **The daily budget setting is the line repo's committed `.platform/dispatch.yml`** (`slots: 2`,
   `budget.usd_per_day`). The dispatcher reads it from control's clone; the ticker fast-forwards the clone every 60 s,
   so "the owner raises the budget" is a merged change of that file. The pod runs with `TZ=UTC`, so the dispatcher's
   local day ends at 00:00 UTC (AC-001.7).
-- **The dispatcher's state lives on a persistent volume** (`CASTLINE_STATE_DIR`, default `/var/lib/castline`;
-  `XDG_STATE_HOME` of every `cplat` call is `<state>/xdg-state`). Claim records are files in that state; without a
-  volume a restart would forget open claims and a report would be refused as `unknown claim`. This departs from the
-  stateless-service practice: the state is sdlc-foundry's, control adds none. One replica, `Recreate` strategy (gitops task g1).
+- **The dispatcher's state lives on a writable emptyDir** (`CASTLINE_STATE_DIR`, default `/var/lib/castline`;
+  `XDG_STATE_HOME` of every `cplat` call is `<state>/xdg-state`; a second emptyDir holds `XDG_CONFIG_HOME`,
+  `/etc/castline/config`). There is no persistent volume: control keeps no state of its own and rebuilds after a restart
+  from GitHub and the run store (AC-001.5). At startup control writes `sdlc-foundry/notify.yaml` under
+  `XDG_CONFIG_HOME` from `CASTLINE_NOTIFY`. One replica, `Recreate` strategy (gitops task g1).
 - **Admission is a command in the image, `castline-admit`** (spec 265's `--admit CMD`). Control passes
   `--admit castline-admit` on every claim. It reads the request on stdin, answers on stdout, and never fails on a
   GitHub error: after two retries (30 s each) it declines with reason `github unavailable`, so the item stays ready and
@@ -117,7 +118,9 @@ All under `src/castline_control/`.
 
 | Variable | Required | Meaning |
 |---|---|---|
-| `CASTLINE_LINE_REPO` | yes | `owner/name` of the line repo |
+| `CASTLINE_REPOS` | yes | comma-separated `owner/name` line repos; the first is served |
+| `CASTLINE_NOTIFY`, `SLACK_WEBHOOK_URL` | no | `github` or `slack`; control writes `notify.yaml` from it at startup; the webhook (slack only) is passed to `cplat`, never written to the file |
+| `CASTLINE_DAILY_BUDGET_USD` | no | set by the system; control does not read it (AC-001.7) |
 | `CASTLINE_SYSTEM_REPO` | yes (provided) | the system repo whose admins are owners; never in a unit token |
 | `CPLAT_RUNS_REPO` | yes | the private sdlc-foundry run store; passed to `cplat`, never in a unit token |
 | `CASTLINE_GITHUB_APP_ID` | yes | the App id |
@@ -125,9 +128,9 @@ All under `src/castline_control/`.
 | `CASTLINE_WORKER_AUTH` | yes | the shared worker bearer value |
 | `CLAUDE_CODE_OAUTH_TOKEN` | yes | the dispatcher's own model calls (premise check); passed to `cplat` |
 | `CASTLINE_CLAUDE_EXPIRES_AT` | no | RFC 3339 expiry of control's Claude credential; unset = "expiry unknown" |
-| `CASTLINE_STATE_DIR` | no, `/var/lib/castline` | volume root: `xdg-state/`, `clones/`, `workers/`, `outcomes/` |
+| `CASTLINE_STATE_DIR` | no, `/var/lib/castline` | emptyDir root: `xdg-state/`, `clones/`, `workers/`, `outcomes/` |
 | `CASTLINE_TICK_SECONDS` | no, `60` | ticker period |
-| `XDG_CONFIG_HOME` | no | where `sdlc-foundry/notify.yaml` is mounted |
+| `XDG_CONFIG_HOME` | no | where control writes `sdlc-foundry/notify.yaml` (writable emptyDir) |
 | `CPLAT_SLACK_WEBHOOK_<CHANNEL>`, `CPLAT_SMTP_PASSWORD` | no | sdlc-foundry's channel secrets, passed through |
 
 Missing required keys: `/ready` answers 503 `{"status": "not ready", "missing": [...]}`; `/health` stays 200; no

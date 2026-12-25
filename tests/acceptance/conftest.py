@@ -87,7 +87,7 @@ def build_world(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, pem: str) -> Ca
         env: dict[str, str] | None = None, drop: tuple[str, ...] = (), gh: FakeGitHub | None = None
     ) -> World:
         values = {
-            "CASTLINE_LINE_REPO": LINE,
+            "CASTLINE_REPOS": LINE,
             "CASTLINE_SYSTEM_REPO": SYSTEM,
             "CPLAT_RUNS_REPO": STORE,
             "CASTLINE_GITHUB_APP_ID": APP_ID_ENV,

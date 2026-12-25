@@ -27,7 +27,7 @@ class FakeRunner:
 
 def make(*results: Result) -> tuple[Cplat, FakeRunner]:
     settings = Settings(
-        castline_line_repo="acme/line",
+        castline_repos="acme/line",
         cplat_runs_repo="acme/runs",
         castline_state_dir=Path("/state"),
         _env_file=None,

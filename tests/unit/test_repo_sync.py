@@ -43,7 +43,7 @@ class GitFake:
 
 
 def sync(tmp_path: Path, git: GitFake) -> RepoSync:
-    s = Settings(castline_line_repo="acme/line", castline_state_dir=tmp_path, _env_file=None)
+    s = Settings(castline_repos="acme/line", castline_state_dir=tmp_path, _env_file=None)
     return RepoSync(git, s, lambda: "tok")
 
 

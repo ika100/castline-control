@@ -1,0 +1,84 @@
+"""CASTLINE_REPOS parsing and the notify.yaml written at startup."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import yaml
+
+from castline_control.cplat import call_env
+from castline_control.notify_config import ALL_EVENTS, notify_yaml, write_notify_config
+from castline_control.settings import Settings
+
+
+def test_repos_parse_comma_separated() -> None:
+    s = Settings(castline_repos=" a/one, b/two ,,", _env_file=None)
+    assert s.repos == ["a/one", "b/two"]
+    assert s.castline_line_repo == "a/one"
+
+
+def test_one_repo_and_none() -> None:
+    assert Settings(castline_repos="a/one", _env_file=None).castline_line_repo == "a/one"
+    s = Settings(_env_file=None)
+    assert s.repos == [] and s.castline_line_repo is None
+    assert "CASTLINE_REPOS" in s.missing()
+
+
+def test_repos_read_from_env(monkeypatch) -> None:
+    monkeypatch.setenv("CASTLINE_REPOS", "a/one,b/two")
+    assert Settings().repos == ["a/one", "b/two"]
+
+
+def test_github_mode_writes_valid_file(tmp_path: Path) -> None:
+    s = Settings(castline_notify="github", xdg_config_home=str(tmp_path), _env_file=None)
+    path = write_notify_config(s)
+    assert path == tmp_path / "sdlc-foundry" / "notify.yaml"
+    doc = yaml.safe_load(path.read_text())
+    assert doc["preset"] == "recommended"
+    assert set(doc["events"]) == set(ALL_EVENTS)
+    assert doc["events"]["approve"] == {"github": "instant", "slack": "off", "desktop": "off"}
+    assert doc["events"]["promote"]["github"] == "off"
+    assert "slack" not in doc
+
+
+def test_slack_mode_adds_channel_and_never_the_webhook(tmp_path: Path) -> None:
+    s = Settings(
+        castline_notify="slack",
+        slack_webhook_url="https://hooks.example/SECRET",
+        xdg_config_home=str(tmp_path),
+        _env_file=None,
+    )
+    path = write_notify_config(s)
+    assert path is not None
+    text = path.read_text()
+    assert "SECRET" not in text
+    doc = yaml.safe_load(text)
+    assert doc["slack"] == {"channels": ["#castline"]}
+    assert doc["events"]["stuck"]["slack"] == "instant"
+    env = call_env(s, "tok", base={})
+    assert env["CPLAT_SLACK_WEBHOOK_CASTLINE"] == "https://hooks.example/SECRET"
+
+
+def test_no_write_cases(tmp_path: Path) -> None:
+    cfg = str(tmp_path)
+    assert write_notify_config(Settings(xdg_config_home=cfg, _env_file=None)) is None
+    assert write_notify_config(Settings(castline_notify="github", _env_file=None)) is None
+    bad = Settings(castline_notify="sms", xdg_config_home=cfg, _env_file=None)
+    assert write_notify_config(bad) is None
+    no_hook = Settings(castline_notify="slack", xdg_config_home=cfg, _env_file=None)
+    assert write_notify_config(no_hook) is None
+    assert not (tmp_path / "sdlc-foundry").exists()
+
+
+def test_unwritable_config_home_does_not_raise(tmp_path: Path) -> None:
+    blocker = tmp_path / "file"
+    blocker.write_text("x")
+    s = Settings(castline_notify="github", xdg_config_home=str(blocker), _env_file=None)
+    assert write_notify_config(s) is None
+
+
+def test_yaml_passes_sdlc_foundry_values() -> None:
+    doc = yaml.safe_load(notify_yaml("github"))
+    for cells in doc["events"].values():
+        assert set(cells) == {"github", "slack", "desktop"}
+        assert set(cells.values()) <= {"off", "instant"}

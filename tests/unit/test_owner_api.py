@@ -90,7 +90,7 @@ def env(tmp_path: Path) -> tuple[TestClient, FakeCplat, FakeGitHubApp, FastAPI]:
     install_handlers(app)
     cplat = FakeCplat(tmp_path / "clone")
     gh = FakeGitHubApp()
-    app.state.settings = Settings(castline_line_repo=LINE, castline_system_repo="o/sys")
+    app.state.settings = Settings(castline_repos=LINE, castline_system_repo="o/sys")
     app.state.cplat = cplat
     app.state.github = gh
     app.state.reports = WorkerReports(tmp_path / "workers")

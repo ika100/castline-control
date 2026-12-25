@@ -83,7 +83,7 @@ class FakeCplat:
 
 def settings(**over: Any) -> Settings:
     values: dict[str, Any] = {
-        "castline_line_repo": LINE,
+        "castline_repos": LINE,
         "cplat_runs_repo": STORE,
         "claude_code_oauth_token": "t",
     }

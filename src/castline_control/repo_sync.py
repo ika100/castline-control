@@ -91,7 +91,7 @@ class RepoSync:
         """Clone the line repo, and its system repo when `.platform-app.yml` names one."""
         line = self._settings.castline_line_repo
         if not line:
-            raise CplatError("CASTLINE_LINE_REPO is not set")
+            raise CplatError("CASTLINE_REPOS is not set")
         self._ensure_one(line)
         system = system_repo_of(self.line_clone / ".platform-app.yml")
         if system:
@@ -121,7 +121,7 @@ class RepoSync:
         """Fast-forward each clone to origin's default branch; re-clone when that fails."""
         line = self._settings.castline_line_repo
         if not line:
-            raise CplatError("CASTLINE_LINE_REPO is not set")
+            raise CplatError("CASTLINE_REPOS is not set")
         self._refresh_one(line)
         system = system_repo_of(self.line_clone / ".platform-app.yml")
         if system:

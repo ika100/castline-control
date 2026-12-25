@@ -68,7 +68,7 @@ class FakeGitHub:
 class Env:
     def __init__(self, tmp_path: Path) -> None:
         self.settings = Settings(
-            castline_line_repo=LINE,
+            castline_repos=LINE,
             castline_system_repo=SYSTEM,
             cplat_runs_repo=STORE,
             castline_worker_auth="secret",
