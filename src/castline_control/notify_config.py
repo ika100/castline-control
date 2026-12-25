@@ -28,6 +28,7 @@ INSTANT_EVENTS = (
     "signal",
     "stuck",
     "hold",
+    "budget",
 )
 ALL_EVENTS = (
     "approve",

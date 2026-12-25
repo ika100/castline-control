@@ -77,6 +77,32 @@ def test_unwritable_config_home_does_not_raise(tmp_path: Path) -> None:
     assert write_notify_config(s) is None
 
 
+EXPECTED_INSTANT = {
+    "approve",
+    "answer",
+    "escalation",
+    "alert",
+    "smoke",
+    "review",
+    "signal",
+    "stuck",
+    "hold",
+    "budget",
+}
+
+
+def test_instant_events_per_channel() -> None:
+    for mode in ("github", "slack"):
+        events = yaml.safe_load(notify_yaml(mode))["events"]
+        for channel in ("github", "slack", "desktop"):
+            on = {e for e, cells in events.items() if cells[channel] == "instant"}
+            if channel == "desktop" or (channel == "slack" and mode == "github"):
+                assert on == set(), (mode, channel)
+            else:
+                assert on == EXPECTED_INSTANT, (mode, channel)
+        assert not [e for e in events if "pause" in e]
+
+
 def test_yaml_passes_sdlc_foundry_values() -> None:
     doc = yaml.safe_load(notify_yaml("github"))
     for cells in doc["events"].values():
