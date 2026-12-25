@@ -61,7 +61,7 @@ def _cache_of(state: Any) -> OwnerCache:
         if cache is None:
             cache = OwnerCache()
             state.owner_cache = cache
-        assert isinstance(cache, OwnerCache)
+        assert isinstance(cache, OwnerCache)  # nosec B101 - type narrowing only
         return cache
 
 

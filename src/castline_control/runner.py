@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import subprocess
+import subprocess  # nosec B404 - the one place control starts processes, argv lists only
 import threading
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -44,7 +44,7 @@ class SubprocessRunner:
         detach_on_timeout: bool = False,
     ) -> Result:
         try:
-            proc = subprocess.Popen(  # noqa: S603  # argv list, no shell
+            proc = subprocess.Popen(  # noqa: S603  # nosec B603 - argv list, no shell
                 list(args),
                 stdin=subprocess.PIPE if stdin is not None else subprocess.DEVNULL,
                 stdout=subprocess.PIPE,

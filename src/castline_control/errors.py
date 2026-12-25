@@ -15,7 +15,7 @@ class ApiError(Exception):
 
 
 async def _handle(_request: Request, exc: Exception) -> JSONResponse:
-    assert isinstance(exc, ApiError)
+    assert isinstance(exc, ApiError)  # nosec B101 - type narrowing only
     return JSONResponse(
         status_code=exc.status,
         content={"detail": {"code": exc.code, "message": exc.message}},

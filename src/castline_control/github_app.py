@@ -164,9 +164,11 @@ class GitHubApp:
         now = self._clock()
         if self._control and now < self._control[1] - REFRESH_MARGIN:
             return self._control[0]
-        if not (self.line_repo and self.runs_repo and self.system_repo):
-            raise ValueError("line, run store and system repo must be configured")
-        names = [r.split("/", 1)[1] for r in (self.line_repo, self.runs_repo, self.system_repo)]
+        if not self.line_repo:
+            raise ValueError("the line repo must be configured")
+        # an unset run store or system repo must not stop the install check's other checks
+        configured = [r for r in (self.line_repo, self.runs_repo, self.system_repo) if r]
+        names = [r.split("/", 1)[1] for r in configured]
         data = self._mint(self.line_repo, list(dict.fromkeys(names)), CONTROL_PERMISSIONS)
         self._control = (data["token"], _parse_time(data["expires_at"]))
         return str(data["token"])

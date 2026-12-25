@@ -80,6 +80,7 @@ tasks:
     covers: [AC-001.3, AC-001.4, AC-001.9]
     parallel_safe: false
     depends_on: [t5, t6, t7, t8, t9]
+    done: true
   - id: t12
     title: Control image bundles sdlc-foundry v6.0.0, git, gh, uv and the Claude CLI
     files: [Dockerfile, docs/project-notes.md]
