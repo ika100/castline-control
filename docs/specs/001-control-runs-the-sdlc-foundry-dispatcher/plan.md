@@ -88,16 +88,6 @@ tasks:
     parallel_safe: true
     depends_on: []
     done: true
-  - id: g1
-    title: Wire control's secrets, env, notify.yaml, state volume, single replica and in-cluster-only Service
-    repo: ika100/castline-gitops
-    order: before-merge
-    files: [applications/castline/system.yaml]
-    apps: [castline-control-dev]
-    covers: [AC-001.4, AC-001.8]
-    parallel_safe: true
-    depends_on: []
-    done: true
   - id: t13
     title: Pin the AC-001.8 notify.yaml control writes at startup (github and slack alike)
     files: [src/castline_control/notify_config.py, tests/unit/test_notify_config.py]
@@ -129,6 +119,7 @@ Departures from the architect's practices:
 - `done: true` is written by hand on t1 to t12 and g1: the orchestrator asked for it, because every one of them is
   built and merged and a re-run must skip them, which is the opposite of the risk the rule guards against. plan.v1.md
   records no commit ids, so none are copied.
+- Task g1 (castline-gitops) is removed from this plan: ika100/castline-gitops#11 covers it, and `ship pr` refuses a gitops task without a PR of its own; no gitops PR is created from here.
 - Skeleton file edited: the Dockerfile must bundle the pinned sdlc-foundry release; recorded in `docs/project-notes.md`.
 
 ## t1 — Add httpx and PyJWT[crypto] runtime dependencies and the two console scripts
@@ -225,16 +216,6 @@ sdlc-foundry's delivery that AC-001.8 now leaves untested here. Built; notes in 
 **Files:** Dockerfile, docs/project-notes.md
 **Covers:** AC-001.3, AC-001.4
 **Goal:** the image runs the pinned dispatcher release with everything its verbs need. Built; notes in plan.v1.md.
-
-**Done when:** done.
-
-## g1 — Wire control's secrets, env, notify.yaml, state volume, single replica and in-cluster-only Service
-
-**Repo:** ika100/castline-gitops (`order: before-merge`)
-**Files:** applications/castline/system.yaml
-**Covers:** AC-001.4, AC-001.8
-**Goal:** the castline-control component entry gives the code what it needs to start (`CASTLINE_NOTIFY`,
-`XDG_CONFIG_HOME` on a writable emptyDir, `SLACK_WEBHOOK_URL` when Slack is used). Merged; notes in plan.v1.md.
 
 **Done when:** done.
 
