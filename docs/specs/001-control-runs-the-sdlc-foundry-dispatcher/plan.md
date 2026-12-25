@@ -59,12 +59,14 @@ tasks:
     covers: [AC-001.11, AC-001.9]
     parallel_safe: true
     depends_on: [t2, t3, t4, t7]
+    done: true
   - id: t9
     title: Ticker - clone sync, lease expiry pass, freeze sweep, system notifier pass
     files: [src/castline_control/ticker.py, tests/unit/test_ticker.py]
     covers: [AC-001.2, AC-001.4, AC-001.8]
     parallel_safe: true
     depends_on: [t3, t5]
+    done: true
   - id: t10
     title: castline-ctl command (status text and JSON, pause, resume, answer, check)
     files: [src/castline_control/ctl.py, tests/unit/test_ctl.py]
