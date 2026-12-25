@@ -66,7 +66,8 @@ def test_slack_mode_adds_channel_and_never_the_webhook(tmp_path: Path) -> None:
     assert env["CPLAT_SLACK_WEBHOOK_CASTLINE"] == "https://hooks.example/SECRET"
 
 
-def test_no_write_cases(tmp_path: Path) -> None:
+def test_no_write_cases(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
     cfg = str(tmp_path)
     assert write_notify_config(Settings(xdg_config_home=cfg, _env_file=None)) is None
     assert write_notify_config(Settings(castline_notify="github", _env_file=None)) is None
