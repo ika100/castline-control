@@ -104,6 +104,7 @@ tasks:
     covers: [AC-001.8]
     parallel_safe: true
     depends_on: []
+    done: true
 human_steps:
   - "GitHub App of Castline: permissions Contents RW, Pull requests RW, Issues RW, Actions RW, Checks R, Statuses R, Metadata R, Administration R; no Workflows; install it on the line repo, the run store (CPLAT_RUNS_REPO) and the line repo's system repo"
   - Store the App private key, CASTLINE_WORKER_AUTH (a random 32-byte value) and control's CLAUDE_CODE_OAUTH_TOKEN (claude setup-token) in the secret store entries g1 names
