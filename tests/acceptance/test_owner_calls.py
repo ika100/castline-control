@@ -8,6 +8,7 @@ import json
 from urllib.parse import quote
 
 import pytest
+import yaml
 from acceptance_support import LINE, NON_ADMIN, OWNER, STORE, SYSTEM, WORKER, claim_doc
 
 ISSUE_14 = quote(f"{LINE}#14", safe="")
@@ -247,173 +248,79 @@ def test_ctl_pause_and_resume_print_line_state(world, ctl):  # AC-001.7
 # ----- AC-001.8
 
 
-def test_control_sends_no_notification_of_its_own(world):  # AC-001.8
-    world.dispatcher.next_claims = [claim_doc(12)]
-    world.client.post("/v1/slots/claim", json={"worker_id": "w"}, headers=WORKER)
-    world.client.post("/v1/line/pause", headers=OWNER)
-    world.client.post("/v1/line/resume", headers=OWNER)
-    world.dispatcher.report_results = [(0, "reported\n", "")]
-    body = {
-        "schema": 1,
-        "claim_id": "issue-12.1-5f2a9c1e",
-        "outcome": "done",
-        "admission_value": world.admission_value(),
-    }
-    world.client.post(
-        "/v1/claims/issue-12.1-5f2a9c1e/outcome", json=body, headers=world.claim_headers()
-    )
-    verbs = world.dispatcher.verbs()
-    assert "notify" not in verbs
-    # no call outside the dispatcher's verbs (a mail or webhook tool would be an unrecognised call)
-    assert len(verbs) == len(world.dispatcher.calls), world.dispatcher.calls
+WEBHOOK = "https://hooks.slack.test/services/T000/B000/secret-token-xyz"
+KNOWN_EVENTS = {
+    "approve",
+    "answer",
+    "escalation",
+    "promote",
+    "alert",
+    "smoke",
+    "run-done",
+    "retro",
+    "review",
+    "signal",
+    "done-on-its-own",
+    "triage",
+    "budget",
+    "stuck",
+    "hold",
+}
 
 
-def test_edited_issue_hold_is_raised_through_the_dispatcher_only(world):  # AC-001.8
-    from acceptance_support import issue_request
+def _written_notify(tmp_path, mode):
+    """Start control the way the app does and return (parsed notify.yaml, raw text)."""
+    from castline_control.main import create_app
+    from castline_control.settings import Settings
 
-    from castline_control import admission, freeze
-
-    world.gh.add_comment(
-        freeze.freeze_comment(
-            world.keys(),
-            LINE,
-            12,
-            "Crash on start",
-            "It crashes.\nSteps: run it.",
-            "2026-12-24T10:00:00Z",
-        )
-    )
-    world.gh.labels.add("castline-frozen")
-    world.gh.issue["body"] = "changed"
-    for _ in range(3):
-        admission.decide(issue_request(12), world.github_app(), world.cplat(), world.keys())
-    # raised exactly once, through `cplat dispatch hold`, over three admissions
-    (hold,) = world.dispatcher.calls_of("dispatch hold")
-    assert hold[hold.index("hold") + 1] == "issue-12"
-    assert hold[hold.index("--reason") + 1] == "issue edited after triage"
-    # the dispatcher notifies; control has no other way out
-    verbs = world.dispatcher.verbs()
-    assert "notify" not in verbs
-    assert len(verbs) == len(world.dispatcher.calls), world.dispatcher.calls
+    fields = {"castline_notify": mode, "xdg_config_home": str(tmp_path)}
+    if mode == "slack":
+        fields["slack_webhook_url"] = WEBHOOK
+    create_app(Settings(**fields), background=True)
+    path = tmp_path / "sdlc-foundry" / "notify.yaml"
+    assert path.exists(), "control wrote no notify.yaml at startup"
+    text = path.read_text(encoding="utf-8")
+    return yaml.safe_load(text), text
 
 
-class _NotifyingDispatcher:
-    """The fake dispatcher plus sdlc-foundry's `notify --once`: one delivery per item and reason."""
-
-    def __init__(self, inner):
-        self._inner = inner
-        self.delivered: list[tuple[str, str]] = []
-
-    def __getattr__(self, name):
-        return getattr(self._inner, name)
-
-    def run(self, args, **kwargs):
-        result = self._inner.run(args, **kwargs)
-        argv = [str(a) for a in args]
-        if "notify" in argv:
-            assert "--once" in argv, argv
-            for need in self._inner.needs:
-                key = (need["id"], need["reason"])
-                if key not in self.delivered:
-                    self.delivered.append(key)
-        return result
+def _cell(events, event, channel):
+    assert event in events, f"{event} missing from notify.yaml"
+    return events[event][channel]
 
 
-def _ticker(world, tmp_path):
-    """A ticker over the world's dispatcher, with a system clone present on disk."""
-    from castline_control.cplat import Cplat
-    from castline_control.ticker import Ticker
-
-    system_clone = tmp_path / "system-clone"
-    system_clone.mkdir()
-
-    class Sync:
-        def refresh(self):
-            return None
-
-        @property
-        def system_clone(self):
-            return system_clone
-
-    notifier = _NotifyingDispatcher(world.dispatcher)
-    cplat = Cplat(notifier, world.settings, lambda: "ghs_control_token")
-    ticker = Ticker(Sync(), cplat, world.github_app(), world.keys(), world.settings, 60.0)
-    return ticker, notifier, system_clone
+@pytest.mark.parametrize("mode", ["github", "slack"])
+def test_notify_yaml_turns_stuck_hold_and_budget_on(tmp_path, mode):  # AC-001.8
+    doc, _ = _written_notify(tmp_path, mode)
+    channels = ["github", "slack"] if mode == "slack" else ["github"]
+    for event in ("stuck", "hold", "budget"):
+        for channel in channels:
+            assert _cell(doc["events"], event, channel) == "instant", (event, channel, mode)
 
 
-@pytest.mark.parametrize(
-    ("kind", "reason", "number"),
-    [
-        ("escalation", "spec is ambiguous", 16),
-        ("hold", "issue edited after triage", 14),
-        ("stuck", "slot lost twice", 15),
-        ("budget", "daily budget of $20.00 reached", None),
-    ],
-)
-def test_raised_need_is_notified_once_through_the_dispatchers_notify(
-    world, tmp_path, kind, reason, number
-):  # AC-001.8
-    world.dispatcher.need(kind, reason, number)
-    ticker, notifier, system_clone = _ticker(world, tmp_path)
-    for _ in range(3):  # a repeat of the same need sends nothing more
-        ticker.tick()
-    calls = world.dispatcher.calls_of("notify")
-    assert len(calls) == 3  # every pass runs the dispatcher's notifier ...
-    for args in calls:
-        assert "--once" in args
-        assert args[args.index("--repo-dir") + 1] == str(system_clone)
-    # ... which delivers the need once, naming the reason
-    assert len(notifier.delivered) == 1
-    assert notifier.delivered[0][1] == reason
-    # control sends nothing itself: every call is a cplat verb, notify among them
-    assert len(world.dispatcher.verbs()) == len(world.dispatcher.calls), world.dispatcher.calls
+@pytest.mark.parametrize("mode", ["github", "slack"])
+def test_notify_yaml_enables_nothing_for_pause_start_or_merge(tmp_path, mode):  # AC-001.8
+    doc, _ = _written_notify(tmp_path, mode)
+    events = doc["events"]
+    # sdlc-foundry has no pause or start kind; a merge shows as promote, run-done or done
+    for event in ("promote", "run-done", "done-on-its-own", "triage"):
+        for channel in ("github", "slack", "desktop"):
+            assert _cell(events, event, channel) == "off", (event, channel, mode)
+    # control invents no notification kind of its own
+    assert set(events) <= KNOWN_EVENTS, set(events) - KNOWN_EVENTS
 
 
-def test_each_item_and_reason_is_notified_once_and_the_budget_once(world, tmp_path):  # AC-001.8
-    world.dispatcher.need("escalation", "spec is ambiguous", 16)
-    ticker, notifier, _ = _ticker(world, tmp_path)
-    ticker.tick()
-    world.dispatcher.need("budget", "daily budget of $20.00 reached", None)
-    world.dispatcher.need("stuck", "slot lost twice", 15)
-    ticker.tick()
-    ticker.tick()
-    reasons = sorted(r for _, r in notifier.delivered)
-    assert reasons == [
-        "daily budget of $20.00 reached",
-        "slot lost twice",
-        "spec is ambiguous",
-    ]
+@pytest.mark.parametrize("mode", ["github", "slack"])
+def test_notify_yaml_has_desktop_off_everywhere(tmp_path, mode):  # AC-001.8
+    doc, _ = _written_notify(tmp_path, mode)
+    for event, cells in doc["events"].items():
+        assert cells["desktop"] == "off", (event, mode)
 
 
-def test_answer_waiting_item_is_notified_before_the_owner_answers(world, tmp_path):  # AC-001.8
-    world.dispatcher.need("escalation", "which option?", 14)
-    ticker, notifier, _ = _ticker(world, tmp_path)
-    ticker.tick()
-    assert [r for _, r in notifier.delivered] == ["which option?"]
-    assert world.dispatcher.answers == []  # nobody answered yet: the notice came first
-
-
-def test_pause_start_and_merge_send_no_notification_even_when_the_ticker_runs(
-    world, tmp_path
-):  # AC-001.8
-    ticker, notifier, _ = _ticker(world, tmp_path)
-    world.dispatcher.next_claims = [claim_doc(12)]
-    world.client.post("/v1/slots/claim", json={"worker_id": "w"}, headers=WORKER)  # a start
-    world.client.post("/v1/line/pause", headers=OWNER)
-    world.client.post("/v1/line/resume", headers=OWNER)
-    world.dispatcher.report_results = [(0, "reported\n", "")]
-    body = {
-        "schema": 1,
-        "claim_id": "issue-12.1-5f2a9c1e",
-        "outcome": "done",
-        "admission_value": world.admission_value(),
-    }
-    world.client.post(
-        "/v1/claims/issue-12.1-5f2a9c1e/outcome", json=body, headers=world.claim_headers()
-    )  # a merge
-    ticker.tick()
-    ticker.tick()
-    assert notifier.delivered == []  # no need is raised: the notifier delivers nothing
+def test_notify_yaml_never_holds_the_slack_webhook(tmp_path):  # AC-001.8
+    _, text = _written_notify(tmp_path, "slack")
+    assert WEBHOOK not in text
+    assert "secret-token-xyz" not in text
+    assert "hooks.slack" not in text
 
 
 # ----- AC-001.9
