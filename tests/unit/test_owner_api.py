@@ -1,0 +1,270 @@
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+from urllib.parse import quote
+
+import httpx
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from castline_control.api.owner import owner_router
+from castline_control.cplat import CplatError
+from castline_control.errors import install_handlers
+from castline_control.github_app import AdminCheck
+from castline_control.settings import Settings
+from castline_control.slot_labels import SlotLabels
+from castline_control.worker_reports import WorkerReports
+
+LINE = "o/line"
+NOW = datetime(2026, 12, 24, 12, 0, tzinfo=UTC)
+AUTH = {"Authorization": "Bearer admin"}
+
+
+class FakeCplat:
+    def __init__(self, clone: Path) -> None:
+        self.line_clone = clone
+        self.calls: list[str] = []
+        self.paused: bool = False
+        self.remote: list[dict[str, Any]] = []
+        self.queue: list[str] = []
+        self.need_items: list[dict[str, Any]] = []
+        self.fail: str | None = None
+        self.answers: list[tuple[str, str]] = []
+        self.delivered = True
+
+    def _guard(self, name: str) -> None:
+        self.calls.append(name)
+        if self.fail == name:
+            raise CplatError("boom", 1)
+
+    def status(self) -> dict[str, Any]:
+        self._guard("status")
+        return {
+            "paused": {"since": "x"} if self.paused else None,
+            "slots": {"total": 2, "remote": self.remote},
+            "queue": self.queue,
+            "cost": {"limit_usd": 10, "used_usd": 1},
+            "tokens": {"unknown": []},
+        }
+
+    def needs(self) -> dict[str, Any]:
+        self._guard("needs")
+        return {"items": self.need_items}
+
+    def pause_drain(self) -> None:
+        self._guard("pause")
+        self.paused = True
+
+    def resume(self) -> None:
+        self._guard("resume")
+        self.paused = False
+
+    def answer(self, item: str, text: str) -> bool:
+        self._guard("answer")
+        self.answers.append((item, text))
+        return self.delivered
+
+
+class FakeGitHubApp:
+    def __init__(self) -> None:
+        self.issue_status = 200
+        self.paths: list[str] = []
+
+    def user_admin(self, token: str, repo: str) -> AdminCheck:
+        if token == "admin":
+            return AdminCheck("alice", True, True)
+        return AdminCheck("bob", False, True)
+
+    def control_token(self) -> str:
+        return "ctl"
+
+    def api(self, method: str, path: str, *, token: str | None = None) -> httpx.Response:
+        self.paths.append(path)
+        return httpx.Response(self.issue_status)
+
+
+@pytest.fixture
+def env(tmp_path: Path) -> tuple[TestClient, FakeCplat, FakeGitHubApp, FastAPI]:
+    app = FastAPI()
+    install_handlers(app)
+    cplat = FakeCplat(tmp_path / "clone")
+    gh = FakeGitHubApp()
+    app.state.settings = Settings(castline_line_repo=LINE, castline_system_repo="o/sys")
+    app.state.cplat = cplat
+    app.state.github = gh
+    app.state.reports = WorkerReports(tmp_path / "workers")
+    app.state.slot_labels = SlotLabels()
+    app.state.clock = lambda: NOW
+    app.include_router(owner_router(None))
+    return TestClient(app), cplat, gh, app
+
+
+def _need(kind: str, number: int | None) -> dict[str, Any]:
+    obj = {"repo": LINE, "issue": number} if number else {}
+    since = "2026-12-24T09:00:00Z"
+    return {"kind": kind, "reason": f"{kind} reason", "since": since, "object": obj}
+
+
+def _answer(client: TestClient, item: str = f"{LINE}#14", text: str = "go", headers=AUTH):
+    return client.post(
+        f"/v1/items/{quote(item, safe='')}/answer", json={"text": text}, headers=headers
+    )
+
+
+def test_every_route_is_guarded_and_runs_nothing(env: Any) -> None:
+    client, cplat, _, _ = env
+    cplat.need_items = [_need("escalation", 14)]
+    calls = [
+        client.get("/v1/status"),
+        client.post("/v1/line/pause"),
+        client.post("/v1/line/resume"),
+        client.post(f"/v1/items/{quote(LINE + '#14', safe='')}/answer", json={"text": "x"}),
+        client.post(
+            f"/v1/items/{quote(LINE + '#14', safe='')}/answer",
+            json={"text": ""},
+            headers={"Authorization": "Bearer user"},
+        ),
+    ]
+    assert [c.status_code for c in calls] == [401, 401, 401, 401, 403]
+    assert cplat.calls == []
+
+
+def test_status_document(env: Any) -> None:
+    client, cplat, _, app = env
+    cplat.need_items = [_need("hold", 14)]
+    app.state.slot_labels.set("c1", "w1")
+    cplat.remote = [
+        {
+            "slot": 1,
+            "claim_id": "c1",
+            "phase": "building",
+            "repo": LINE,
+            "item": "issue-3",
+            "claimed_at": "2026-12-24T10:00:00Z",
+            "lease_expires_at": "2026-12-24T13:00:00Z",
+        }
+    ]
+    doc = client.get("/v1/status", headers=AUTH).json()
+    assert doc["schema"] == 1
+    assert doc["slots"][0]["worker_id"] == "w1"
+    assert doc["slots"][0]["item_id"] == f"{LINE}#3"
+    assert doc["needs"][0]["kind"] == "hold"
+
+
+@pytest.mark.parametrize("failing", ["status", "needs"])
+def test_status_dispatcher_failure_is_503(env: Any, failing: str) -> None:
+    client, cplat, _, _ = env
+    cplat.fail = failing
+    r = client.get("/v1/status", headers=AUTH)
+    assert r.status_code == 503
+    assert r.json()["detail"] == {"code": "dispatcher_failed", "message": "boom"}
+
+
+def test_pause_and_resume(env: Any) -> None:
+    client, cplat, _, _ = env
+    cplat.remote = [{"phase": "building"}]
+    assert client.post("/v1/line/pause", headers=AUTH).json() == {"line_state": "paused"}
+    cplat.remote = []
+    assert client.post("/v1/line/pause", headers=AUTH).json() == {"line_state": "paused, drained"}
+    assert client.post("/v1/line/resume", headers=AUTH).json() == {"line_state": "running"}
+    assert cplat.calls.count("pause") == 2
+    assert cplat.calls.count("resume") == 1
+
+
+def test_pause_failure_is_503(env: Any) -> None:
+    client, cplat, _, _ = env
+    cplat.fail = "pause"
+    assert client.post("/v1/line/pause", headers=AUTH).status_code == 503
+
+
+def test_answer_waiting_item(env: Any) -> None:
+    client, cplat, gh, _ = env
+    cplat.need_items = [_need("escalation", 14)]
+    r = _answer(client)
+    assert r.status_code == 200
+    assert r.json() == {"item_id": f"{LINE}#14", "state": "answered"}
+    assert cplat.answers == [("#14", "go")]
+    assert gh.paths == []  # the dispatcher knows the item: no GitHub lookup
+
+
+@pytest.mark.parametrize(
+    ("setup", "state"),
+    [
+        ("hold", "held: hold reason"),
+        ("stuck", "stuck"),
+        ("none", "not waiting"),
+        ("queue", "ready"),
+        ("building", "building"),
+    ],
+)
+def test_answer_not_waiting_is_409(env: Any, setup: str, state: str) -> None:
+    client, cplat, _, _ = env
+    if setup in ("hold", "stuck"):
+        cplat.need_items = [_need(setup, 14)]
+    elif setup == "queue":
+        cplat.queue = ["issue-14"]
+    elif setup == "building":
+        cplat.remote = [{"phase": "building", "repo": LINE, "item": "issue-14", "slot": 1}]
+    r = _answer(client)
+    assert r.status_code == 409
+    assert r.json()["detail"] == {
+        "code": "not_waiting",
+        "message": f"item {LINE}#14 is {state}, it waits for no answer",
+    }
+    assert cplat.answers == []
+
+
+@pytest.mark.parametrize("item", ["nonsense", "other/repo#1", f"{LINE}#x", f"{LINE}:spec-001"])
+def test_answer_unknown_item_is_404(env: Any, item: str) -> None:
+    client, cplat, _, _ = env
+    r = _answer(client, item)
+    assert r.status_code == 404
+    assert r.json()["detail"] == {"code": "unknown_item", "message": f"unknown item {item}"}
+    assert cplat.answers == []
+
+
+def test_answer_issue_github_404_is_unknown(env: Any) -> None:
+    client, cplat, gh, _ = env
+    gh.issue_status = 404
+    assert _answer(client).status_code == 404
+    assert gh.paths == [f"/repos/{LINE}/issues/14"]
+
+
+def test_answer_spec_with_directory(env: Any) -> None:
+    client, cplat, _, _ = env
+    (cplat.line_clone / "docs" / "specs" / "001-foo").mkdir(parents=True)
+    cplat.queue = ["spec-001"]
+    r = _answer(client, f"{LINE}:spec-001")
+    assert r.status_code == 409
+    assert "is ready" in r.json()["detail"]["message"]
+    cplat.need_items = [
+        {
+            "kind": "answer",
+            "reason": "q",
+            "since": "s",
+            "object": {"repo": LINE, "spec": "001-foo"},
+        }
+    ]
+    assert _answer(client, f"{LINE}:spec-001").status_code == 200
+    assert cplat.answers == [("spec-001", "go")]
+
+
+@pytest.mark.parametrize("text", ["", "x" * 4001])
+def test_answer_text_bounds_are_422(env: Any, text: str) -> None:
+    client, cplat, _, _ = env
+    cplat.need_items = [_need("escalation", 14)]
+    assert _answer(client, text=text).status_code == 422
+    assert cplat.answers == []
+
+
+def test_answer_dispatcher_failure_and_busy(env: Any) -> None:
+    client, cplat, _, _ = env
+    cplat.need_items = [_need("escalation", 14)]
+    cplat.delivered = False
+    r = _answer(client)
+    assert (r.status_code, r.json()["detail"]["code"]) == (503, "dispatcher_busy")
+    cplat.delivered = True
+    cplat.fail = "answer"
+    r = _answer(client)
+    assert (r.status_code, r.json()["detail"]["code"]) == (503, "dispatcher_failed")
