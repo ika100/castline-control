@@ -4,10 +4,17 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
 import yaml
 
 from castline_control.cplat import call_env
-from castline_control.notify_config import ALL_EVENTS, notify_yaml, write_notify_config
+from castline_control.notify_config import (
+    ALL_EVENTS,
+    INSTANT_EVENTS,
+    NEVER_ON,
+    notify_yaml,
+    write_notify_config,
+)
 from castline_control.settings import Settings
 
 
@@ -101,6 +108,20 @@ def test_instant_events_per_channel() -> None:
             else:
                 assert on == EXPECTED_INSTANT, (mode, channel)
         assert not [e for e in events if "pause" in e]
+
+
+@pytest.mark.parametrize("mode", ["github", "slack"])
+def test_ac_001_8_events_per_mode(mode: str) -> None:
+    events = yaml.safe_load(notify_yaml(mode))["events"]
+    assert set(events) <= set(ALL_EVENTS)
+    channels = ("github", "slack") if mode == "slack" else ("github",)
+    for event in ("stuck", "hold", "budget"):
+        for channel in channels:
+            assert events[event][channel] == "instant", (event, channel)
+    for event, cells in events.items():
+        if event in NEVER_ON or any(w in event for w in ("pause", "start", "merge")):
+            assert "instant" not in cells.values(), event
+    assert not set(INSTANT_EVENTS) & set(NEVER_ON)
 
 
 def test_yaml_passes_sdlc_foundry_values() -> None:

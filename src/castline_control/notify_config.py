@@ -30,6 +30,9 @@ INSTANT_EVENTS = (
     "hold",
     "budget",
 )
+# A finished or merged unit never notifies, on any channel (AC-001.8). sdlc-foundry has no
+# pause or start kind, so none is listed and none may be added.
+NEVER_ON = ("run-done", "done-on-its-own")
 ALL_EVENTS = (
     "approve",
     "answer",
@@ -47,6 +50,8 @@ ALL_EVENTS = (
     "stuck",
     "hold",
 )
+
+assert not set(INSTANT_EVENTS) & set(NEVER_ON)  # noqa: S101 - import-time invariant
 
 
 def notify_yaml(mode: str) -> str:
