@@ -35,10 +35,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
     && pip install --no-cache-dir uv \
     && rm -rf /var/lib/apt/lists/*
 
-# Pinned sdlc-foundry release: the dispatcher (cplat) runs from this checkout.
+# Pinned sdlc-foundry release: the dispatcher (cplat) runs from this checkout, with its two dependencies
+# (cplat.py's PEP 723 block) in a venv of its own: no `uv run` at runtime, because uv locks its cache and the
+# root filesystem is read-only (`error: Could not acquire lock` on every call).
 RUN git clone --depth 1 --branch "${SDLC_FOUNDRY_REF}" https://github.com/ika100/sdlc-foundry /opt/sdlc-foundry \
     && rm -rf /opt/sdlc-foundry/.git \
-    && printf '#!/bin/sh\ncd /opt/sdlc-foundry || exit 1\nexec bash scripts/uv-script.sh scripts/cplat/cplat.py "$@"\n' > /usr/local/bin/cplat \
+    && uv venv --python /usr/local/bin/python3 /opt/cplat-venv \
+    && uv pip install --no-cache --python /opt/cplat-venv/bin/python pyyaml ruamel.yaml \
+    && printf '#!/bin/sh\nexec /opt/cplat-venv/bin/python /opt/sdlc-foundry/scripts/cplat/cplat.py "$@"\n' > /usr/local/bin/cplat \
     && chmod 0755 /usr/local/bin/cplat
 
 # Fixed numeric IDs: Kubernetes cannot verify runAsNonRoot for a named user.
@@ -56,14 +60,13 @@ ENV PATH="/app/.venv/bin:$PATH" \
 
 ENV TZ=UTC \
     CPLAT_PLATFORM=/opt/sdlc-foundry \
-    UV_CACHE_DIR=/opt/uv-cache \
     CASTLINE_STATE_DIR=/var/lib/castline
 
-RUN mkdir -p /var/lib/castline /opt/uv-cache && chown 10001:10001 /var/lib/castline \
-    && chmod -R a+rX /opt/sdlc-foundry
+RUN mkdir -p /var/lib/castline && chown 10001:10001 /var/lib/castline \
+    && chmod -R a+rX /opt/sdlc-foundry /opt/cplat-venv
 
-# Warm uv's environment for cplat so the read-only runtime needs no download; cache stays readable by uid 10001.
-RUN cplat platform versions && chown -R 10001:10001 /opt/uv-cache
+# cplat starts without uv or a network: fails the build otherwise.
+RUN cplat dispatch claim --help >/dev/null
 
 USER 10001:10001
 
