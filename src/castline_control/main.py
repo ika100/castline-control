@@ -113,7 +113,10 @@ def create_app(
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         thread: threading.Thread | None = None
-        if background and not settings.missing():
+        missing = settings.missing()
+        if background and missing:
+            log.warning("not_ready", missing=missing)
+        if background and not missing:
             period = float(max(settings.castline_tick_seconds, 1))
             thread = threading.Thread(
                 target=_bootstrap, args=(sync, ticker, stop, period), name="bootstrap", daemon=True

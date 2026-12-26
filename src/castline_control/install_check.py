@@ -150,8 +150,9 @@ def run_checks(
     add(
         _run(
             "claude credential (control)",
-            "set CLAUDE_CODE_OAUTH_TOKEN from claude setup-token",
-            lambda: bool(settings.claude_code_oauth_token),
+            "set CLAUDE_CODE_OAUTH_TOKEN (subscription, from claude setup-token) "
+            "or ANTHROPIC_API_KEY (api-key)",
+            lambda: bool(settings.claude_code_oauth_token or settings.anthropic_api_key),
         )
     )
 

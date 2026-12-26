@@ -262,3 +262,17 @@ def test_router_returns_passed_and_checks(
     assert {"name", "status", "fix"} == set(doc["checks"][0])
     report(reports)
     assert client.get("/v1/check").json()["passed"] is True
+
+
+def test_claude_credential_row_passes_with_either_credential(
+    gh: FakeGH, cp: FakeCplat, reports: WorkerReports
+) -> None:
+    def row(**over: Any) -> Check:
+        return by_name(run(settings(**over), gh, cp, reports))["claude credential (control)"]
+
+    assert row().status == "ok"
+    assert row(claude_code_oauth_token=None, anthropic_api_key="k").status == "ok"
+    bad = row(claude_code_oauth_token=None)
+    assert bad.status == "fail"
+    assert "CLAUDE_CODE_OAUTH_TOKEN" in bad.fix
+    assert "ANTHROPIC_API_KEY" in bad.fix
