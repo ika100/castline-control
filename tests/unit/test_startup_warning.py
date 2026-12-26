@@ -11,8 +11,8 @@ from structlog.testing import capture_logs
 from castline_control.main import create_app
 from castline_control.settings import Settings
 
-SECRET = "sk-secret-value-123"  # noqa: S105
-KEY = "private-key-secret"
+SECRET = "sk-secret-value-123"  # noqa: S105  # pragma: allowlist secret
+KEY = "private-key-secret"  # pragma: allowlist secret
 
 
 def _settings(tmp_path: Path, **kw: object) -> Settings:
