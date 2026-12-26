@@ -53,6 +53,8 @@ def call_env(
         env["CPLAT_RUNS_REPO"] = settings.cplat_runs_repo
     if settings.claude_code_oauth_token:
         env["CLAUDE_CODE_OAUTH_TOKEN"] = settings.claude_code_oauth_token
+    if settings.anthropic_api_key:
+        env["ANTHROPIC_API_KEY"] = settings.anthropic_api_key
     if settings.xdg_config_home:
         env["XDG_CONFIG_HOME"] = settings.xdg_config_home
     if settings.slack_webhook_url and (settings.castline_notify or "").strip().lower() == "slack":

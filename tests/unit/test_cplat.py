@@ -180,3 +180,12 @@ def test_notify_failure_raises():
     c, _ = make(Result(1, "", "ERROR: no channel\n"))
     with pytest.raises(CplatError):
         c.notify_once(Path("/x"))
+
+
+def test_call_env_passes_the_claude_credentials_when_set():
+    from castline_control.cplat import call_env
+
+    base = Settings(castline_repos="acme/line")
+    assert "ANTHROPIC_API_KEY" not in call_env(base, "t", {})
+    keyed = Settings(castline_repos="acme/line", anthropic_api_key="k")
+    assert call_env(keyed, "t", {})["ANTHROPIC_API_KEY"] == "k"
