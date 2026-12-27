@@ -6,6 +6,7 @@ Dependencies come from `app.state` (or from `deps` when one is given): `settings
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from typing import Any
 
@@ -42,11 +43,15 @@ def owner_router(deps: Any = None) -> APIRouter:
         return clock() if clock is not None else datetime.now(UTC)
 
     def snapshot(d: Any) -> tuple[dict[str, Any], dict[str, Any]]:
+        # status and needs are two dispatcher commands of a few seconds each: run side by side, so
+        # an owner call stays well inside castline-ctl's 10 s
         cplat: Cplat = d.cplat
-        try:
-            return cplat.status(), cplat.needs()
-        except CplatError as exc:
-            raise _failed(exc) from exc
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            status, needs = pool.submit(cplat.status), pool.submit(cplat.needs)
+            try:
+                return status.result(), needs.result()
+            except CplatError as exc:
+                raise _failed(exc) from exc
 
     @router.get("/v1/status")
     def get_status(request: Request) -> dict[str, Any]:
