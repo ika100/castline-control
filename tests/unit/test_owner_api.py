@@ -268,3 +268,24 @@ def test_answer_dispatcher_failure_and_busy(env: Any) -> None:
     cplat.fail = "answer"
     r = _answer(client)
     assert (r.status_code, r.json()["detail"]["code"]) == (503, "dispatcher_failed")
+
+
+def test_status_and_needs_run_side_by_side(env: Any) -> None:
+    client, cplat, _, _ = env
+    import threading
+
+    both = threading.Barrier(2, timeout=5)
+    plain_status, plain_needs = cplat.status, cplat.needs
+
+    def status() -> dict[str, Any]:
+        both.wait()  # breaks (BrokenBarrierError) unless needs runs at the same time
+        return plain_status()
+
+    def needs() -> dict[str, Any]:
+        both.wait()
+        return plain_needs()
+
+    cplat.status, cplat.needs = status, needs
+    r = client.get("/v1/status", headers=AUTH)
+    assert r.status_code == 200
+    assert sorted(cplat.calls) == ["needs", "status"]
