@@ -107,9 +107,29 @@ def _parser() -> argparse.ArgumentParser:
     sub.add_parser("resume", help="resume the line")
     answer = sub.add_parser("answer", help="answer an item that waits for an answer")
     answer.add_argument("item_id")
-    answer.add_argument("text")
+    answer.add_argument(
+        "text", nargs="?", help="the answer; omitted, read from stdin after the token line"
+    )
     sub.add_parser("check", help="check the installation")
     return parser
+
+
+def _read_stdin() -> tuple[str | None, str | None]:
+    """The host command's stdin: line 1 the owner's GitHub token, the rest the answer text.
+
+    The `castline` host command passes both on stdin, never as arguments (plan 001, host
+    command), so neither shows in a process list. A terminal or an unreadable stdin gives nothing.
+    """
+    try:
+        if sys.stdin is None or sys.stdin.isatty():
+            return None, None
+        data = sys.stdin.read()
+    except (OSError, ValueError):
+        return None, None
+    if not data:
+        return None, None
+    token, _, text = data.partition("\n")
+    return token.strip() or None, text or None
 
 
 def _request(args: argparse.Namespace) -> tuple[str, str, dict[str, Any] | None]:
@@ -129,9 +149,17 @@ def _request(args: argparse.Namespace) -> tuple[str, str, dict[str, Any] | None]
 
 def main(argv: list[str] | None = None, *, transport: httpx.BaseTransport | None = None) -> int:
     args = _parser().parse_args(argv)
+    token = os.environ.get("CASTLINE_GITHUB_TOKEN")
+    if not token or (args.command == "answer" and args.text is None):
+        stdin_token, stdin_text = _read_stdin()
+        token = stdin_token or token
+        if args.command == "answer" and args.text is None:
+            args.text = stdin_text
+    if args.command == "answer" and not args.text:
+        print("castline-ctl answer: the answer text is empty", file=sys.stderr)
+        return 2
     method, path, body = _request(args)
     base = os.environ.get("CASTLINE_CONTROL_URL", DEFAULT_URL).rstrip("/")
-    token = os.environ.get("CASTLINE_GITHUB_TOKEN")
     headers = {"Authorization": f"Bearer {token}"} if token else {}
     try:
         with httpx.Client(timeout=TIMEOUT_SECONDS, transport=transport) as client:

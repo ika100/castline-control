@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import io
 import json
+import sys
 from typing import Any
 
 import httpx
@@ -228,3 +230,41 @@ def test_default_url_is_localhost_8080(
     monkeypatch.delenv("CASTLINE_CONTROL_URL")
     _, _, _, seen = run(["status", "--json"], httpx.Response(200, json=STATUS), capsys)
     assert str(seen[0].url) == "http://localhost:8080/v1/status"
+
+
+class _Stdin(io.StringIO):
+    def isatty(self) -> bool:
+        return False
+
+
+def test_answer_reads_token_and_text_from_stdin(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The host command sends line 1 the token, the rest the answer text, never as arguments."""
+    monkeypatch.delenv("CASTLINE_GITHUB_TOKEN")
+    monkeypatch.setattr(sys, "stdin", _Stdin("stdin-tok\nfirst line\nsecond line"))
+    response = httpx.Response(200, json={"item_id": "o/r#1", "state": "answered"})
+    code, out, _, seen = run(["answer", "o/r#1"], response, capsys)
+    assert code == 0
+    assert out == "answered: o/r#1\n"
+    assert seen[0].headers["authorization"] == "Bearer stdin-tok"
+    assert json.loads(seen[0].content) == {"text": "first line\nsecond line"}
+
+
+def test_status_takes_the_token_from_stdin(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.delenv("CASTLINE_GITHUB_TOKEN")
+    monkeypatch.setattr(sys, "stdin", _Stdin("stdin-tok\n"))
+    _, _, _, seen = run(["status", "--json"], httpx.Response(200, json=STATUS), capsys)
+    assert seen[0].headers["authorization"] == "Bearer stdin-tok"
+
+
+def test_answer_without_text_anywhere_is_a_usage_error(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(sys, "stdin", _Stdin("tok\n"))
+    code, _, err, seen = run(["answer", "o/r#1"], httpx.Response(200, json={}), capsys)
+    assert code == 2
+    assert "empty" in err
+    assert seen == []
