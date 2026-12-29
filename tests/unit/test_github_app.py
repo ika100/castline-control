@@ -127,23 +127,55 @@ def test_unit_token_github_refusal(pem: str) -> None:
         make(pem, handler).unit_token(LINE)
 
 
+def test_control_token_without_the_app_on_the_system_repo(pem: str) -> None:
+    """GitHub refuses a token that names a repo the App is not installed on (422)."""
+    bodies: list[dict[str, list[str]]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == f"/repos/{SYSTEM}/installation":
+            return httpx.Response(404, json={"message": "Not Found"})
+        if request.url.path.endswith("/installation"):
+            return httpx.Response(200, json={"id": 77})
+        bodies.append(json.loads(request.content))
+        if "system" in bodies[-1]["repositories"]:
+            return httpx.Response(422, json={"message": "not accessible"})
+        return httpx.Response(201, json={"token": "ghs_x", "expires_at": "2026-12-24T13:00:00Z"})
+
+    assert make(pem, handler).control_token() == "ghs_x"
+    assert [body["repositories"] for body in bodies] == [["line", "runs"]]
+
+
+def test_control_token_unknown_answer_for_the_system_repo(pem: str) -> None:
+    """A rate limit is no "not installed": the token would silently miss the system repo."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == f"/repos/{SYSTEM}/installation":
+            return httpx.Response(403, json={"message": "rate limit"})
+        if request.url.path.endswith("/installation"):
+            return httpx.Response(200, json={"id": 77})
+        return httpx.Response(201, json={"token": "ghs_x", "expires_at": "2026-12-24T13:00:00Z"})
+
+    with pytest.raises(GitHubUnavailable, match="403"):
+        make(pem, handler).control_token()
+
+
 def test_control_token_scope_and_cache(pem: str) -> None:
     seen: list[httpx.Request] = []
     clock = Clock()
     app = make(pem, token_handler(seen), clock)
     first = app.control_token()
-    body = json.loads(seen[1].content)
+    body = json.loads(seen[2].content)
     assert body["repositories"] == ["line", "runs", "system"]
     assert body["permissions"]["metadata"] == "read"
     assert "workflows" not in body["permissions"]
     assert "administration" not in body["permissions"]
     assert app.control_token() == first
-    assert len(seen) == 2
+    assert len(seen) == 3  # app on the system repo?, installation id, token
     clock.now = NOW + timedelta(minutes=49)
     assert app.control_token() == first
     clock.now = NOW + timedelta(minutes=51)
     assert app.control_token() != first
-    assert len(seen) == 4
+    assert len(seen) == 6
 
 
 def test_retries_connection_errors_then_succeeds(pem: str) -> None:
