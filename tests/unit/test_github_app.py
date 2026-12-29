@@ -159,6 +159,16 @@ def test_control_token_unknown_answer_for_the_system_repo(pem: str) -> None:
         make(pem, handler).control_token()
 
 
+def test_settings_token_only_reads_the_line_repos_settings(pem: str) -> None:
+    seen: list[httpx.Request] = []
+    app = make(pem, token_handler(seen))
+    assert app.settings_token(LINE) == "ghs_2"
+    assert json.loads(seen[1].content) == {
+        "repositories": ["line"],
+        "permissions": {"administration": "read", "metadata": "read"},
+    }
+
+
 def test_control_token_scope_and_cache(pem: str) -> None:
     seen: list[httpx.Request] = []
     clock = Clock()
