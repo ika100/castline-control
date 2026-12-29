@@ -33,6 +33,8 @@ CONTROL_PERMISSIONS: dict[str, str] = {
     "statuses": "read",
     "metadata": "read",
 }
+# only for the install check, which reads the line repo's protection settings
+SETTINGS_PERMISSIONS: dict[str, str] = {"administration": "read", "metadata": "read"}
 
 
 class GitHubUnavailable(Exception):  # noqa: N818 - name fixed by the plan
@@ -187,6 +189,11 @@ class GitHubApp:
         names = [r.split("/", 1)[1] for r in configured]
         data = self._mint(self.line_repo, list(dict.fromkeys(names)), CONTROL_PERMISSIONS)
         self._control = (data["token"], _parse_time(data["expires_at"]))
+        return str(data["token"])
+
+    def settings_token(self, repo: str) -> str:
+        """Token that only reads `repo`'s settings; never cached, never given to cplat or a unit."""
+        data = self._mint(repo, [repo.split("/", 1)[1]], SETTINGS_PERMISSIONS)
         return str(data["token"])
 
     def unit_token(self, repo: str) -> UnitToken:

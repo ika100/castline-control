@@ -29,11 +29,18 @@ class FakeGH:
         self.contents = "write"
         self.protected = True
         self.scanning = "enabled"
+        self.administration = True
         self.store_down = False
         self.default_branch = "main"
 
     def control_token(self) -> str:
         return "tok"
+
+    def settings_token(self, repo: str) -> str:
+        assert repo == LINE
+        if not self.administration:
+            raise GitHubUnavailable("GitHub refused the token: 422")
+        return "settings"
 
     def _resp(self, status: int, data: Any) -> httpx.Response:
         return httpx.Response(status, json=data)
@@ -51,6 +58,8 @@ class FakeGH:
         if path == f"/repos/{STORE}":
             return self._resp(200, {"private": self.private})
         if path == f"/repos/{LINE}":
+            if token != "settings":  # GitHub leaves the block out without Administration: read
+                return self._resp(200, {"default_branch": self.default_branch})
             sec = {"status": self.scanning}
             return self._resp(
                 200,
@@ -63,6 +72,8 @@ class FakeGH:
                 },
             )
         if path == f"/repos/{LINE}/branches/{self.default_branch}/protection":
+            if token != "settings":
+                return self._resp(403, {})
             return self._resp(200 if self.protected else 404, {})
         return self._resp(404, {})
 
@@ -165,6 +176,17 @@ def test_every_failure_is_listed_with_a_fix_in_one_run(
     assert all(0 < len(checks[n].fix) <= 200 for n in failing)
     assert checks[f"app installed on {LINE}"].fix == f"install the GitHub App on {LINE}"
     assert checks["run store private"].fix == f"make {STORE} private"
+
+
+def test_settings_the_app_may_not_read_name_the_permission(
+    gh: FakeGH, cp: FakeCplat, reports: WorkerReports
+) -> None:
+    """The repo is fine: the fix is the App's permission, not the repo's settings."""
+    gh.administration = False
+    checks = by_name(run(settings(), gh, cp, reports))
+    failing = {n: c.fix for n, c in checks.items() if c.status == "fail" and n != "worker reports"}
+    assert set(failing) == {"branch protection on main", "secret scanning and push protection"}
+    assert all("Administration: read" in fix for fix in failing.values())
 
 
 def test_store_setting_unset_fails_only_the_store_checks(

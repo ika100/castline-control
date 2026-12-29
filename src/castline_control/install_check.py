@@ -97,31 +97,40 @@ def run_checks(
         )
     )
 
-    line_doc: dict[str, Any] = {}
     default_branch = "main"
     try:
-        line_doc = _repo_doc(gh, line)
-        default_branch = str(line_doc.get("default_branch") or "main")
+        default_branch = str(_repo_doc(gh, line).get("default_branch") or "main")
     except Exception:  # noqa: BLE001 - the checks below then fail with their fixes
-        line_doc = {}
+        default_branch = "main"
+
+    # GitHub shows both settings only to a token with Administration: read, which control's own
+    # token never has; when the App lacks it, the fix is the permission, not the repo's settings
+    reader: str | None = None
+    try:
+        reader = gh.settings_token(line)
+    except Exception:  # noqa: BLE001 - both checks below then fail with this fix
+        reader = None
+    permission_fix = f"grant the GitHub App Administration: read, to see the settings of {line}"
+
+    def protected() -> bool | str:
+        if reader is None:
+            return permission_fix
+        path = f"/repos/{line}/branches/{default_branch}/protection"
+        return gh.api("GET", path, token=reader).status_code == 200
 
     add(
         _run(
             "branch protection on main",
             f"protect {default_branch} of {line}: require pull requests and status checks",
-            lambda: (
-                gh.api(
-                    "GET",
-                    f"/repos/{line}/branches/{default_branch}/protection",
-                    token=gh.control_token(),
-                ).status_code
-                == 200
-            ),
+            protected,
         )
     )
 
-    def scanning() -> bool:
-        sec = line_doc.get("security_and_analysis") or {}
+    def scanning() -> bool | str:
+        if reader is None:
+            return permission_fix
+        doc = gh.api("GET", f"/repos/{line}", token=reader).json()
+        sec = doc.get("security_and_analysis") or {}
         return all(
             (sec.get(key) or {}).get("status") == "enabled"
             for key in ("secret_scanning", "secret_scanning_push_protection")

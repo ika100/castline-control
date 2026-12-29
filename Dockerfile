@@ -25,7 +25,7 @@ RUN apt-get update && apt-get upgrade -y --no-install-recommends && rm -rf /var/
 
 # Tooling the pinned dispatcher's verbs need: git, gh (GitHub apt repo, pinned major), node + Claude CLI, uv.
 ARG GH_VERSION_GLOB="2.*"
-ARG CLAUDE_CODE_VERSION=2.1.0
+ARG CLAUDE_CODE_VERSION=2.1.311
 ARG SDLC_FOUNDRY_REF=v6.0.0
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl gnupg git nodejs npm \
     && curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg -o /usr/share/keyrings/githubcli-archive-keyring.gpg \
