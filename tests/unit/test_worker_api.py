@@ -8,6 +8,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import structlog
+import structlog.testing
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -166,6 +168,23 @@ def test_claim_failure_503(env: Env) -> None:
     r = env.client.post("/v1/slots/claim", json={"worker_id": "w"}, headers=AUTH)
     assert r.status_code == 503
     assert r.json()["detail"] == {"code": "dispatcher_failed", "message": "premise check failed"}
+
+
+def test_a_503_logs_its_reason_and_a_refusal_does_not(env: Env) -> None:
+    env.cplat.claim_result = CplatError("the claim command did not finish within 55 s")
+    with structlog.testing.capture_logs() as logs:
+        env.client.post("/v1/slots/claim", json={"worker_id": "w"}, headers=AUTH)
+        env.client.post("/v1/slots/claim", json={"worker_id": "w"})
+    failed = [e for e in logs if e["event"] == "request_failed"]
+    assert failed == [
+        {
+            "event": "request_failed",
+            "log_level": "warning",
+            "path": "/v1/slots/claim",
+            "code": "dispatcher_failed",
+            "reason": "the claim command did not finish within 55 s",
+        }
+    ]
 
 
 def test_claim_worker_id_validated(env: Env) -> None:

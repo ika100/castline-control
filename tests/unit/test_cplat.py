@@ -84,6 +84,17 @@ def test_claim_deadline_and_bad_json():
         c.claim()
 
 
+def test_deadline_says_what_the_command_was_doing():
+    wait = "GitHub rate limit (graphql): waiting until 11:16 UTC"
+    c, _ = make(Result(None, "partial out\n", f"first\n{wait}\n\n"), Result(None, "x" * 900, ""))
+    with pytest.raises(CplatError) as e:
+        c.claim()
+    assert e.value.message == f"the claim command did not finish within 55 s; its last line: {wait}"
+    with pytest.raises(CplatError) as e:
+        c.claim()
+    assert e.value.message.endswith(": " + "x" * 300)
+
+
 @pytest.mark.parametrize(
     ("result", "outcome", "message"),
     [

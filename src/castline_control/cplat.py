@@ -19,6 +19,7 @@ ANSWER_TIMEOUT = 120.0
 SHORT_TIMEOUT = 30.0
 HOLD_TIMEOUT = 60.0
 NOTIFY_TIMEOUT = 120.0
+LAST_LINE_MAX = 300
 LEASE_MINUTES = "180"
 ADMIT_COMMAND = "castline-admit"
 
@@ -77,6 +78,16 @@ def error_line(result: Result) -> str:
             if line.strip():
                 return line.strip()
     return f"cplat exited {result.returncode}"
+
+
+def last_line(result: Result) -> str:
+    """The last line a command printed, stderr first: what it was doing when it was stopped, for
+    example `GitHub rate limit (graphql): waiting until 11:16 UTC`."""
+    for text in (result.stderr, result.stdout):
+        lines = [line.strip() for line in text.splitlines() if line.strip()]
+        if lines:
+            return lines[-1][:LAST_LINE_MAX]
+    return ""
 
 
 @dataclass(frozen=True)
@@ -143,7 +154,9 @@ class Cplat:
     ) -> Result:
         result = self._run(args, timeout=timeout, cwd=cwd)
         if result.returncode is None:
-            raise CplatError(f"the {what} did not finish within {timeout:g} s")
+            message = f"the {what} did not finish within {timeout:g} s"
+            last = last_line(result)
+            raise CplatError(f"{message}; its last line: {last}" if last else message)
         if result.returncode != 0:
             raise CplatError(error_line(result), result.returncode)
         return result
