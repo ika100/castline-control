@@ -144,6 +144,15 @@ class GitHubApp:
             page += 1
 
     # ----- installations
+    def installed_on(self, repo: str) -> bool:
+        """Whether the App is installed on `repo`; an answer other than yes or no is an error."""
+        response = self.api("GET", f"/repos/{repo}/installation")
+        if response.status_code not in (200, 404):
+            raise GitHubUnavailable(
+                f"GitHub answered {response.status_code} for the installation on {repo}"
+            )
+        return response.status_code == 200
+
     def installation_id(self, repo: str) -> int:
         response = self.api("GET", f"/repos/{repo}/installation")
         if response.status_code != 200:
@@ -162,14 +171,19 @@ class GitHubApp:
         return data
 
     def control_token(self) -> str:
-        """Token for line repo, run store and system repo; cached until 10 min before expiry."""
+        """Token for line repo, run store and, where the App is installed on it, the system repo;
+        cached until 10 min before expiry."""
         now = self._clock()
         if self._control and now < self._control[1] - REFRESH_MARGIN:
             return self._control[0]
         if not self.line_repo:
             raise ValueError("the line repo must be configured")
         # an unset run store or system repo must not stop the install check's other checks
-        configured = [r for r in (self.line_repo, self.runs_repo, self.system_repo) if r]
+        configured = [r for r in (self.line_repo, self.runs_repo) if r]
+        # one repo without the App and GitHub refuses the whole token (422); an environment's App
+        # need not be able to write to the repo that decides what runs in prod
+        if self.system_repo and self.installed_on(self.system_repo):
+            configured.append(self.system_repo)
         names = [r.split("/", 1)[1] for r in configured]
         data = self._mint(self.line_repo, list(dict.fromkeys(names)), CONTROL_PERMISSIONS)
         self._control = (data["token"], _parse_time(data["expires_at"]))

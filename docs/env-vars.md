@@ -27,7 +27,7 @@ Configuration is read exclusively from environment variables. Defaults below are
 | `CASTLINE_DAILY_BUDGET_USD` | _(unset)_ | Daily budget set by the system; not read by control (the dispatcher owns budget state, AC-001.7). |
 | `CASTLINE_NOTIFY` | _(unset)_ | `github` or `slack`. At startup control writes `sdlc-foundry/notify.yaml` under `XDG_CONFIG_HOME` from it (GitHub notification issues; `slack` adds Slack). Unset: no file. |
 | `SLACK_WEBHOOK_URL` | _(unset)_ | Only with `CASTLINE_NOTIFY=slack`; passed to `cplat` as `CPLAT_SLACK_WEBHOOK_CASTLINE`, never written to the file. |
-| `CASTLINE_SYSTEM_REPO` | _(required)_ | System repo whose admins are the owners. |
+| `CASTLINE_SYSTEM_REPO` | _(required)_ | System repo whose admins are the owners. Control's own token covers it only where the GitHub App is installed on it; a line repo whose `.platform-app.yml` names a system repo needs that. |
 | `CPLAT_RUNS_REPO` | _(required)_ | Private run store repo. |
 | `CASTLINE_GITHUB_APP_ID` | _(required)_ | GitHub App id. |
 | `CASTLINE_GITHUB_APP_PRIVATE_KEY` | _(required)_ | GitHub App private key (PEM). |

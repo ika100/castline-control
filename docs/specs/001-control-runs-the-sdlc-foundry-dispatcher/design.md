@@ -73,7 +73,7 @@
   lets the process run on; the worker's retry gets `already reported` (the record left `out` at booking). Every other
   `cplat` call is killed at its deadline.
 - **`cplat` runs with a fresh App installation token as `GH_TOKEN`**, scoped to the line repo, the run store and the
-  line repo's system repo, minted by control and cached until 10 minutes before expiry. git inside `cplat` uses
+  line repo's system repo (only where the App is installed on it), minted by control and cached until 10 minutes before expiry. git inside `cplat` uses
   `gh auth git-credential` through `GIT_CONFIG_*` variables, so no token lands in a `.git/config`. Only control holds
   the App key and the run store access (AC-001.4).
 - **The image bundles the pinned release.** The Dockerfile clones `ika100/sdlc-foundry` at `v6.0.0` into
