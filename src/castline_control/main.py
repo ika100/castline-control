@@ -20,6 +20,7 @@ from . import __version__
 from .api.check import check_router
 from .api.owner import owner_router
 from .api.worker import worker_router
+from .claim_desk import ClaimDesk
 from .cplat import Cplat
 from .errors import install_handlers
 from .github_app import GitHubApp
@@ -137,6 +138,7 @@ def create_app(
     app.state.clock = clock
     app.state.github = github
     app.state.cplat = cplat
+    app.state.claims = ClaimDesk(cplat.claim, clock)
     app.state.sync = sync
     app.state.keys = keys
     app.state.reports = WorkerReports(settings.workers)

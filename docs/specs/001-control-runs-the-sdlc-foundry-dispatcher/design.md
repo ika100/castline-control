@@ -154,10 +154,12 @@ Order of checks on every worker call: bearer (`401 worker_auth`, message `worker
 then body validation (422), then the admission header on claim calls.
 
 `POST /v1/slots/claim` body `{worker_id: str (1..253)}`:
-- runs `cplat dispatch claim --lease 180 --admit castline-admit --repo <clone>`, deadline 55 s.
+- runs `cplat dispatch claim --lease 180 --admit castline-admit --repo <clone>`, one at a time, stopped after 600 s.
+- the worker waits at most 55 s, then gets `503 dispatcher_busy`; the command runs on and the next worker that asks gets
+  its result (`claim_desk.py`), because a stopped claim leaves its item reserved for the whole lease.
 - exit 0, document with `claim_id` → record `claim_id -> worker_id`; `200`, the stdout bytes unchanged, `application/json`.
 - exit 0, `"claim": null` → `204`, header `X-Castline-Reason: <reason>` (one line, non-ASCII replaced by `?`).
-- exit ≠ 0 or deadline → `503 dispatcher_failed`, message the `ERROR:` line without the prefix, or `the claim command did not finish within 55 s`.
+- exit ≠ 0 or stopped → `503 dispatcher_failed`, message the `ERROR:` line without the prefix, or `the claim command did not finish within 600 s`.
 
 `POST /v1/claims/{claim_id}/outcome` body: the outcome document. Model fields checked: `schema: Literal[1]`,
 `outcome: Literal["ready-to-land","done","escalated","unfinished","usage-limit"]`, `admission_value: str | None (≤ 4096)`,

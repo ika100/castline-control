@@ -3,6 +3,15 @@
 All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- Leave out workers that stopped reporting (#14).
+- Keep a claim that takes longer than a worker waits and hand it to the next worker; before, its item stayed reserved
+  for three hours with nobody building it. Claims now run one at a time.
+- Add `ps` to the image: every claim failed while a finished change was landing.
+
 ## [0.1.0] - 2026-12-29
 
 The first release.

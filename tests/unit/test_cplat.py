@@ -45,7 +45,7 @@ def test_claim_argv_deadline_env_and_raw_stdout():
         "cplat", "dispatch", "claim", "--lease", "180", "--admit", "castline-admit",
         "--repo", CLONE,
     ]  # fmt: skip
-    assert call["timeout"] == 55
+    assert call["timeout"] == 600
     assert not call["detach_on_timeout"]
     assert res.raw == raw
     assert res.claim_id == "issue-12.1-5f2a9c1e"
@@ -76,7 +76,7 @@ def test_claim_failure_uses_error_line():
 
 def test_claim_deadline_and_bad_json():
     c, _ = make(Result(None, "", ""), Result(0, "not json", ""), Result(0, "[]", ""))
-    with pytest.raises(CplatError, match="did not finish within 55 s"):
+    with pytest.raises(CplatError, match="did not finish within 600 s"):
         c.claim()
     with pytest.raises(CplatError, match="no JSON"):
         c.claim()
@@ -89,7 +89,8 @@ def test_deadline_says_what_the_command_was_doing():
     c, _ = make(Result(None, "partial out\n", f"first\n{wait}\n\n"), Result(None, "x" * 900, ""))
     with pytest.raises(CplatError) as e:
         c.claim()
-    assert e.value.message == f"the claim command did not finish within 55 s; its last line: {wait}"
+    late = "the claim command did not finish within 600 s"
+    assert e.value.message == f"{late}; its last line: {wait}"
     with pytest.raises(CplatError) as e:
         c.claim()
     assert e.value.message.endswith(": " + "x" * 300)

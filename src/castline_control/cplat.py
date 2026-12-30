@@ -12,7 +12,7 @@ from typing import Any
 from castline_control.runner import Result, Runner
 from castline_control.settings import Settings
 
-CLAIM_TIMEOUT = 55.0
+CLAIM_TIMEOUT = 600.0  # a stopped claim can lose its item; workers wait less (claim_desk)
 REPORT_TIMEOUT = 110.0
 STATUS_TIMEOUT = 30.0
 ANSWER_TIMEOUT = 120.0

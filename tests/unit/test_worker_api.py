@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import threading
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -15,6 +16,7 @@ from fastapi.testclient import TestClient
 
 from castline_control import keys as keys_module
 from castline_control.api.worker import worker_router
+from castline_control.claim_desk import ClaimDesk
 from castline_control.cplat import ClaimResult, CplatError, ReportResult
 from castline_control.errors import install_handlers
 from castline_control.github_app import GitHubUnavailable, UnitToken
@@ -84,6 +86,7 @@ class Env:
         install_handlers(app)
         app.state.settings = self.settings
         app.state.cplat = self.cplat
+        app.state.claims = ClaimDesk(self.cplat.claim, lambda: NOW, wait=0.5)
         app.state.github = self.github
         app.state.reports = WorkerReports(self.settings.workers)
         app.state.slot_labels = self.labels
@@ -171,7 +174,7 @@ def test_claim_failure_503(env: Env) -> None:
 
 
 def test_a_503_logs_its_reason_and_a_refusal_does_not(env: Env) -> None:
-    env.cplat.claim_result = CplatError("the claim command did not finish within 55 s")
+    env.cplat.claim_result = CplatError("the claim command did not finish within 600 s")
     with structlog.testing.capture_logs() as logs:
         env.client.post("/v1/slots/claim", json={"worker_id": "w"}, headers=AUTH)
         env.client.post("/v1/slots/claim", json={"worker_id": "w"})
@@ -182,9 +185,31 @@ def test_a_503_logs_its_reason_and_a_refusal_does_not(env: Env) -> None:
             "log_level": "warning",
             "path": "/v1/slots/claim",
             "code": "dispatcher_failed",
-            "reason": "the claim command did not finish within 55 s",
+            "reason": "the claim command did not finish within 600 s",
         }
     ]
+
+
+def test_a_claim_that_outlasts_its_worker_goes_to_the_next_one(env: Env) -> None:
+    raw = '{"claim_id": "issue-12.1-5f2a9c1e"}'
+    go = threading.Event()
+    calls: list[int] = []
+
+    def slow() -> ClaimResult:
+        calls.append(1)
+        go.wait(10)
+        return ClaimResult(raw, json.loads(raw))
+
+    env.client.app.state.claims = ClaimDesk(slow, lambda: NOW, wait=0.1)  # type: ignore[attr-defined]
+    r = env.client.post("/v1/slots/claim", json={"worker_id": "w1"}, headers=AUTH)
+    assert r.status_code == 503
+    assert r.json()["detail"]["code"] == "dispatcher_busy"
+    go.set()
+    env.client.app.state.claims._wait = 10  # type: ignore[attr-defined]
+    r = env.client.post("/v1/slots/claim", json={"worker_id": "w2"}, headers=AUTH)
+    assert (r.status_code, r.content) == (200, raw.encode())
+    assert env.labels.get(CLAIM) == "w2"
+    assert calls == [1]
 
 
 def test_claim_worker_id_validated(env: Env) -> None:
