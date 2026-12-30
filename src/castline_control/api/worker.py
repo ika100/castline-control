@@ -14,6 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 
 from castline_control import keys as keys_module
+from castline_control.claim_desk import ClaimBusyError, ClaimDesk
 from castline_control.cplat import Cplat, CplatError
 from castline_control.errors import ApiError
 from castline_control.github_app import GitHubApp, GitHubUnavailable
@@ -32,6 +33,7 @@ WorkerId = Annotated[str, Field(min_length=1, max_length=253)]
 class WorkerDeps:
     settings: Settings
     cplat: Cplat
+    claims: ClaimDesk
     github: GitHubApp
     reports: WorkerReports
     slot_labels: SlotLabels
@@ -45,6 +47,7 @@ def deps_from_state(request: Request) -> WorkerDeps:
     return WorkerDeps(
         settings=state.settings,
         cplat=state.cplat,
+        claims=state.claims,
         github=state.github,
         reports=state.reports,
         slot_labels=state.slot_labels,
@@ -112,7 +115,9 @@ def worker_router(
     async def claim(body: ClaimRequest, request: Request) -> Response:
         d = deps(request)
         try:
-            result = await run_in_threadpool(d.cplat.claim)
+            result = await run_in_threadpool(d.claims.claim)
+        except ClaimBusyError as exc:
+            raise ApiError(503, "dispatcher_busy", "a claim is still running; retry") from exc
         except CplatError as exc:
             raise ApiError(503, "dispatcher_failed", exc.message) from exc
         if result.document.get("claim", True) is None:

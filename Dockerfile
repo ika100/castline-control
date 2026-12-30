@@ -23,11 +23,11 @@ LABEL org.opencontainers.image.source="https://github.com/ika100/castline-contro
 # image scan blocks fixable HIGH/CRITICAL findings, and a rebuild of the same base tag would not pick them up.
 RUN apt-get update && apt-get upgrade -y --no-install-recommends && rm -rf /var/lib/apt/lists/*
 
-# Tooling the pinned dispatcher's verbs need: git, gh (GitHub apt repo, pinned major), node + Claude CLI, uv.
+# Tooling the pinned dispatcher's verbs need: git, ps (procps: is a landing still running?), gh (GitHub apt repo, pinned major), node + Claude CLI, uv.
 ARG GH_VERSION_GLOB="2.*"
 ARG CLAUDE_CODE_VERSION=2.1.311
 ARG SDLC_FOUNDRY_REF=v6.0.0
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl gnupg git nodejs npm \
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl gnupg git procps nodejs npm \
     && curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg -o /usr/share/keyrings/githubcli-archive-keyring.gpg \
     && echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" > /etc/apt/sources.list.d/github-cli.list \
     && apt-get update && apt-get install -y --no-install-recommends "gh=${GH_VERSION_GLOB}" \
@@ -66,7 +66,7 @@ RUN mkdir -p /var/lib/castline && chown 10001:10001 /var/lib/castline \
     && chmod -R a+rX /opt/sdlc-foundry /opt/cplat-venv
 
 # cplat starts without uv or a network: fails the build otherwise.
-RUN cplat dispatch claim --help >/dev/null
+RUN cplat dispatch claim --help >/dev/null && ps -ww -o command= -p 1 >/dev/null
 
 USER 10001:10001
 
