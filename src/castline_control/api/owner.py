@@ -60,7 +60,7 @@ def owner_router(deps: Any = None) -> APIRouter:
         return status_view.build(
             status,
             needs,
-            d.reports.all(),
+            d.reports.current(now_of(d)),
             d.settings,
             lambda: now_of(d),
             getattr(d, "slot_labels", None),

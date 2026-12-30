@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 
 from castline_control.cplat import Cplat, CplatError
@@ -47,7 +48,7 @@ def _repo_doc(gh: GitHubApp, repo: str) -> dict[str, Any]:
 
 
 def run_checks(
-    settings: Settings, gh: GitHubApp, cplat: Cplat, reports: WorkerReports
+    settings: Settings, gh: GitHubApp, cplat: Cplat, reports: WorkerReports, now: datetime
 ) -> list[Check]:
     line = settings.castline_line_repo or ""
     store = settings.cplat_runs_repo or ""
@@ -165,7 +166,7 @@ def run_checks(
         )
     )
 
-    stored = reports.all()
+    stored = reports.current(now)
     for report in stored:
         for item in report.body.get("checks") or []:
             if not isinstance(item, dict):
