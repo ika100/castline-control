@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +20,7 @@ from castline_control.worker_reports import WorkerReports
 
 LINE = "ika100/line"
 STORE = "ika100/runs"
+NOW = datetime(2026, 12, 24, 12, 5, tzinfo=UTC)
 
 
 class FakeGH:
@@ -127,7 +129,7 @@ def reports(tmp_path: Path) -> WorkerReports:
 
 
 def run(s: Settings, gh: FakeGH, cp: FakeCplat, reports: WorkerReports) -> list[Check]:
-    return run_checks(s, gh, cp, reports)  # type: ignore[arg-type]
+    return run_checks(s, gh, cp, reports, NOW)  # type: ignore[arg-type]
 
 
 def test_all_ok_in_the_design_order(gh: FakeGH, cp: FakeCplat, reports: WorkerReports) -> None:
@@ -275,6 +277,7 @@ def test_router_returns_passed_and_checks(
     deps.github = gh  # type: ignore[attr-defined]
     deps.cplat = cp  # type: ignore[attr-defined]
     deps.reports = reports  # type: ignore[attr-defined]
+    deps.clock = lambda: NOW  # type: ignore[attr-defined]
     app = FastAPI()
     app.include_router(check_router(deps))
     app.dependency_overrides[require_owner] = lambda: None
@@ -298,3 +301,12 @@ def test_claude_credential_row_passes_with_either_credential(
     assert bad.status == "fail"
     assert "CLAUDE_CODE_OAUTH_TOKEN" in bad.fix
     assert "ANTHROPIC_API_KEY" in bad.fix
+
+
+def test_a_replaced_worker_is_not_checked(tmp_path: Path) -> None:
+    reports = WorkerReports(tmp_path / "workers")
+    old = (NOW - timedelta(hours=9)).isoformat()
+    reports.save("w-old", {"checks": [{"name": "proxy_github", "status": "fail"}]}, old)
+    checks = run_checks(settings(), FakeGH(), FakeCplat(), reports, NOW)  # type: ignore[arg-type]
+    assert not [c for c in checks if c.name.startswith("w-old")]
+    assert [c.status for c in checks if c.name == "worker reports"] == ["fail"]

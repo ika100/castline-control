@@ -1,4 +1,5 @@
 import json
+from datetime import UTC, datetime
 from pathlib import Path
 
 from castline_control.slot_labels import SlotLabels
@@ -31,3 +32,14 @@ def test_slot_labels() -> None:
     assert labels.get("c1") is None
     labels.set("c1", "w1")
     assert labels.get("c1") == "w1"
+
+
+def test_current_leaves_out_workers_that_stopped_reporting(tmp_path: Path) -> None:
+    reports = WorkerReports(tmp_path / "w")
+    reports.save("runs", {}, "2026-12-30T18:20:00Z")
+    reports.save("missed-one", {}, "2026-12-30T18:05:00Z")
+    reports.save("replaced", {}, "2026-12-30T10:00:00Z")
+    reports.save("no-time", {}, "")
+    now = datetime(2026, 12, 30, 18, 29, tzinfo=UTC)
+    assert [r.worker_id for r in reports.current(now)] == ["missed-one", "runs"]
+    assert len(reports.all()) == 4

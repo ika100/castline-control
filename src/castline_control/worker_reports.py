@@ -7,8 +7,12 @@ import os
 import re
 import tempfile
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
+
+# A worker reports every 10 minutes, during a build too: after two missed reports it is gone.
+MAX_AGE = timedelta(minutes=25)
 
 _UNSAFE = re.compile(r"[^A-Za-z0-9._-]")
 
@@ -27,6 +31,16 @@ def file_name(worker_id: str) -> str:
     return f"{safe}.json"
 
 
+def _is_current(received_at: str, now: datetime) -> bool:
+    try:
+        received = datetime.fromisoformat(received_at.replace("Z", "+00:00"))
+    except ValueError:
+        return False
+    if received.tzinfo is None:
+        received = received.replace(tzinfo=UTC)
+    return now - received <= MAX_AGE
+
+
 class WorkerReports:
     def __init__(self, directory: Path) -> None:
         self.dir = Path(directory)
@@ -43,6 +57,10 @@ class WorkerReports:
         except BaseException:
             Path(tmp).unlink(missing_ok=True)
             raise
+
+    def current(self, now: datetime) -> list[Report]:
+        """The reports of workers that still run (a replaced worker's file stays)."""
+        return [r for r in self.all() if _is_current(r.received_at, now)]
 
     def all(self) -> list[Report]:
         if not self.dir.is_dir():
