@@ -80,7 +80,7 @@ def test_status_lists_held_stuck_escalated_and_budget_needs_with_reasons(world):
     doc = _status(world)
     got = {(n["kind"], n["reason"], n["item_id"], n["waits_for_answer"]) for n in doc["needs"]}
     assert got == {
-        ("hold", "issue edited after triage", f"{LINE}#14", False),
+        ("hold", "issue edited after triage", f"{LINE}#14", True),
         ("stuck", "slot lost twice", f"{LINE}#15", False),
         ("escalation", "spec is ambiguous", f"{LINE}#16", True),
         ("budget", "daily budget of $20.00 reached", None, False),
@@ -454,7 +454,7 @@ def test_next_claim_after_answer_names_branch_and_commit(world):  # AC-001.10
     ("setup", "state"),
     [
         ("building", "building"),
-        ("hold", "held: issue edited after triage"),
+        ("hold", "held: held by a person"),
         ("stuck", "stuck"),
         ("budget", "waiting for the budget"),
         ("ready", "ready"),
@@ -465,7 +465,7 @@ def test_answer_for_item_not_waiting_is_409_naming_state(world, setup, state):  
     if setup == "building":
         world.dispatcher.build(14)
     elif setup == "hold":
-        world.dispatcher.need("hold", "issue edited after triage", 14)
+        world.dispatcher.need("hold", "held by a person", 14)
     elif setup == "stuck":
         world.dispatcher.need("stuck", "slot lost twice", 14)
     elif setup == "budget":

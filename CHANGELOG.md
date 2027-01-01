@@ -3,6 +3,13 @@
 All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- `castline answer` releases an issue that was edited before its build started: it is built from the text as it was at
+  triage, with the answer. Before, the command refused and the issue had to be closed and written again.
+
 ## [0.1.2] - 2027-01-01
 
 ### Fixed

@@ -8,7 +8,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from castline_control import freeze, keys
+from castline_control import admission, freeze, keys
 from castline_control.api.owner import owner_router
 from castline_control.cplat import CplatError
 from castline_control.errors import install_handlers
@@ -34,6 +34,7 @@ class FakeCplat:
         self.fail: str | None = None
         self.answers: list[tuple[str, str]] = []
         self.delivered = True
+        self.released: list[str] = []
 
     def _guard(self, name: str) -> None:
         self.calls.append(name)
@@ -66,6 +67,10 @@ class FakeCplat:
         self._guard("answer")
         self.answers.append((item, text))
         return self.delivered
+
+    def release(self, item: str) -> None:
+        self._guard("release")
+        self.released.append(item)
 
 
 class FakeGitHubApp:
@@ -333,3 +338,70 @@ def test_status_and_needs_run_side_by_side(env: Any) -> None:
     r = client.get("/v1/status", headers=AUTH)
     assert r.status_code == 200
     assert sorted(cplat.calls) == ["needs", "status"]
+
+
+# ----- an issue held for an edit before anybody built it
+
+
+def _held(number: int = 14) -> dict[str, Any]:
+    return {**_need("hold", number), "reason": admission.HOLD_REASON}
+
+
+@pytest.fixture
+def gone(monkeypatch: pytest.MonkeyPatch) -> dict[str, str | None]:
+    """What admission finds about the frozen text: None means it is there."""
+    found: dict[str, str | None] = {"reason": None}
+    monkeypatch.setattr(admission, "frozen_text_gone", lambda *_: found["reason"])
+    return found
+
+
+def test_answer_releases_an_issue_held_for_an_edit(env: Any, gone: Any) -> None:
+    client, cplat, gh, _ = env
+    cplat.need_items = [_held()]
+    shown = client.get("/v1/status", headers=AUTH).json()["needs"]
+    assert [n["waits_for_answer"] for n in shown] == [True]
+    r = _answer(client, text="Build it as it was")
+    assert (r.status_code, r.json()["state"]) == (200, "answered")
+    assert cplat.released == ["issue-14"]
+    assert cplat.answers == []  # the dispatcher has no stop to answer
+    (comment,) = gh.comments
+    assert freeze.parse_answer(KEYS, comment, repo=LINE, number=14) == freeze.Answer(
+        admission.HELD_QUESTION, "Build it as it was"
+    )
+
+
+def test_an_issue_without_its_frozen_text_is_not_released(env: Any, gone: Any) -> None:
+    client, cplat, gh, _ = env
+    cplat.need_items = [_held()]
+    gone["reason"] = "the freeze comment of #14 is gone"
+    r = _answer(client)
+    assert r.status_code == 409
+    assert r.json()["detail"] == {"code": "not_waiting", "message": gone["reason"]}
+    assert (cplat.released, gh.comments) == ([], [])
+
+
+def test_a_held_issue_with_a_question_goes_to_the_dispatcher(env: Any, gone: Any) -> None:
+    client, cplat, _, _ = env
+    cplat.need_items = [_held(), _need("escalation", 14)]
+    shown = client.get("/v1/status", headers=AUTH).json()["needs"]
+    assert {n["kind"]: n["waits_for_answer"] for n in shown} == {"hold": False, "escalation": True}
+    assert _answer(client).status_code == 200
+    assert (cplat.answers, cplat.released) == ([("#14", "go")], [])
+
+
+def test_a_held_issue_that_is_being_built_takes_no_answer(env: Any, gone: Any) -> None:
+    client, cplat, _, _ = env
+    cplat.need_items = [_held()]
+    cplat.remote = [{"phase": "building", "item": "#14", "slot": 1}]
+    shown = client.get("/v1/status", headers=AUTH).json()["needs"]
+    assert [n["waits_for_answer"] for n in shown] == [False]
+    assert _answer(client).status_code == 409
+    assert cplat.released == []
+
+
+def test_a_hold_that_cannot_be_cleared_is_503(env: Any, gone: Any) -> None:
+    client, cplat, _, _ = env
+    cplat.need_items = [_held()]
+    cplat.fail = "release"
+    r = _answer(client)
+    assert (r.status_code, r.json()["detail"]["code"]) == (503, "dispatcher_failed")

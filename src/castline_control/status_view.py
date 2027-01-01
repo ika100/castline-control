@@ -97,6 +97,18 @@ def _current(rows: list[dict[str, Any]], status: Mapping[str, Any]) -> list[dict
     return [row for row in rows if keep(row)]
 
 
+def _answerable_hold(
+    item: items.Item, need: Mapping[str, Any], needs: Mapping[str, Any], status: Mapping[str, Any]
+) -> bool:
+    """A hold that `answer` releases: control's own, with no question beside it, not building."""
+    return (
+        need.get("kind") == "hold"
+        and items.held_by_edit(item, needs)
+        and not items.waits_for_answer(item, needs)
+        and not items.building(item, status)
+    )
+
+
 def _needs(
     needs: Mapping[str, Any], status: Mapping[str, Any], line_repo: str | None
 ) -> list[dict[str, Any]]:
@@ -115,7 +127,8 @@ def _needs(
                 "kind": kind,
                 "reason": str(need.get("reason") or ""),
                 "since": utc_z(need.get("since")),
-                "waits_for_answer": kind in items.WAITING_KINDS,
+                "waits_for_answer": kind in items.WAITING_KINDS
+                or (item is not None and _answerable_hold(item, need, needs, status)),
             }
         )
     return _current(rows, status)
