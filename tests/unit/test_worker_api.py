@@ -14,6 +14,7 @@ import structlog.testing
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from castline_control import admission
 from castline_control import keys as keys_module
 from castline_control.api.worker import worker_router
 from castline_control.claim_desk import ClaimDesk
@@ -239,6 +240,49 @@ def test_outcome_passes_raw_body_and_maps_results(env: Env) -> None:
             assert r.json() == {"result": outcome}
     assert all(json.loads(raw) == body for raw in env.cplat.reported)
     assert len(list(env.settings.outcomes.glob(f"{CLAIM}.*.json"))) == 6
+
+
+def test_a_finished_change_of_a_held_item_waits_for_the_owner(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asked: list[tuple[str, int]] = []
+
+    def landing_hold(repo: str, number: int, *_: Any) -> str | None:
+        asked.append((repo, number))
+        return reason
+
+    monkeypatch.setattr(admission, "landing_hold", landing_hold)
+    body = _body(env, outcome="ready-to-land", pull_request="https://x/pull/3", escalation=None)
+    url = f"/v1/claims/{CLAIM}/outcome"
+    reason: str | None = None
+    assert env.client.post(url, json=body, headers=env.headers()).status_code == 200
+    assert json.loads(env.cplat.reported[-1]) == body  # not held: unchanged
+    reason = "issue edited after triage"
+    assert env.client.post(url, json=body, headers=env.headers()).status_code == 200
+    sent = json.loads(env.cplat.reported[-1])
+    assert asked == [(LINE, 12), (LINE, 12)]
+    assert sent["outcome"] == "escalated"
+    assert sent["escalation"]["cause"] == "decision"
+    assert sent["escalation"]["reason"].startswith("issue edited after triage: https://x/pull/3")
+    assert len(sent["escalation"]["reason"]) <= 300  # the dispatcher shows no more
+    assert {**sent, "outcome": 0, "escalation": 0} == {**body, "outcome": 0, "escalation": 0}
+
+
+@pytest.mark.parametrize(
+    ("error", "code"),
+    [(GitHubUnavailable("down"), "github_unavailable"), (CplatError("x"), "dispatcher_failed")],
+)
+def test_a_landing_that_cannot_be_checked_is_not_reported(
+    env: Env, monkeypatch: pytest.MonkeyPatch, error: Exception, code: str
+) -> None:
+    def landing_hold(*_: Any) -> str | None:
+        raise error
+
+    monkeypatch.setattr(admission, "landing_hold", landing_hold)
+    body = _body(env, outcome="ready-to-land")
+    r = env.client.post(f"/v1/claims/{CLAIM}/outcome", json=body, headers=env.headers())
+    assert (r.status_code, r.json()["detail"]["code"]) == (503, code)
+    assert env.cplat.reported == []
 
 
 def test_outcome_report_failure_503(env: Env) -> None:

@@ -43,7 +43,9 @@ def line_state(status: Mapping[str, Any]) -> str:
     return "paused, drained"
 
 
-def _slots(status: Mapping[str, Any], labels: SlotLabels | None) -> list[dict[str, Any]]:
+def _slots(
+    status: Mapping[str, Any], labels: SlotLabels | None, line_repo: str
+) -> list[dict[str, Any]]:
     slots = status.get("slots") or {}
     remote = [r for r in slots.get("remote") or [] if r.get("phase") == "building"]
     rows: list[dict[str, Any]] = []
@@ -61,7 +63,7 @@ def _slots(status: Mapping[str, Any], labels: SlotLabels | None) -> list[dict[st
                 }
             )
             continue
-        item = items.from_key(str(claim.get("repo")), str(claim.get("item")))
+        item = items.of_slot(claim, status, line_repo)
         claim_id = str(claim.get("claim_id"))
         rows.append(
             {
@@ -76,7 +78,28 @@ def _slots(status: Mapping[str, Any], labels: SlotLabels | None) -> list[dict[st
     return rows
 
 
-def _needs(needs: Mapping[str, Any], line_repo: str | None) -> list[dict[str, Any]]:
+def _current(rows: list[dict[str, Any]], status: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """Without the escalations that are over: the dispatcher lists every stop of an item, also the
+    answered ones, so only the newest counts, and none while the item is being built again."""
+    newest: dict[str, dict[str, Any]] = {}
+    for row in rows:
+        if row["kind"] == "escalation" and row["item_id"]:
+            last = newest.get(row["item_id"])
+            if last is None or str(row["since"] or "") >= str(last["since"] or ""):
+                newest[row["item_id"]] = row
+
+    def keep(row: dict[str, Any]) -> bool:
+        if row["kind"] != "escalation" or not row["item_id"]:
+            return True
+        item = items.parse(row["item_id"])
+        return newest[row["item_id"]] is row and not (item and items.building(item, status))
+
+    return [row for row in rows if keep(row)]
+
+
+def _needs(
+    needs: Mapping[str, Any], status: Mapping[str, Any], line_repo: str | None
+) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     for need in items.need_items(needs):
         kind = need.get("kind")
@@ -95,7 +118,7 @@ def _needs(needs: Mapping[str, Any], line_repo: str | None) -> list[dict[str, An
                 "waits_for_answer": kind in items.WAITING_KINDS,
             }
         )
-    return rows
+    return _current(rows, status)
 
 
 def _budget(
@@ -152,11 +175,11 @@ def build(
     labels: SlotLabels | None = None,
 ) -> dict[str, Any]:
     now = clock().astimezone(UTC)
-    need_rows = _needs(needs, settings.castline_line_repo)
+    need_rows = _needs(needs, status, settings.castline_line_repo)
     return {
         "schema": 1,
         "line_state": line_state(status),
-        "slots": _slots(status, labels),
+        "slots": _slots(status, labels, settings.castline_line_repo or ""),
         "needs": need_rows,
         "budget": _budget(status, need_rows, now),
         "credentials": _credentials(reports, settings, now),

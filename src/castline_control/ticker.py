@@ -19,6 +19,7 @@ from castline_control.repo_sync import RepoSync
 from castline_control.settings import Settings
 
 JOIN_TIMEOUT = 5.0
+RELEASE_EVERY = 10  # ticks; `cplat needs` costs GitHub calls, a hold left over harms nothing
 
 log = structlog.get_logger()
 
@@ -41,6 +42,7 @@ class Ticker:
         self._period = period
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
+        self._ticks = 0
 
     def _step(self, name: str, action: Callable[[], Any]) -> None:
         try:
@@ -50,13 +52,15 @@ class Ticker:
                 "tick_step_failed", step=name, error=str(exc), error_type=type(exc).__name__
             )
             return
-        if name == "freeze_sweep" and result:
-            log.info("tick_step_ok", step=name, held=result)
+        if name in ("freeze_sweep", "release_closed") and result:
+            log.info("tick_step_ok", step=name, issues=result)
         else:
             log.debug("tick_step_ok", step=name)
 
     def tick(self) -> None:
-        """One pass: clone sync, lease expiry (via status), freeze sweep, notifier pass."""
+        """One pass: clone sync, lease expiry (via status), freeze sweep, notifier pass; every
+        tenth pass also clears the holds of closed issues."""
+        self._ticks += 1
         self._step("clone_sync", self._sync.refresh)
         # `dispatch status` expires the leases that ran out
         self._step("lease_expiry", self._cplat.status)
@@ -66,6 +70,11 @@ class Ticker:
                 "freeze_sweep",
                 lambda: admission.sweep(repo, self._gh, self._cplat, self._keys),
             )
+            if self._ticks % RELEASE_EVERY == 0:
+                self._step(
+                    "release_closed",
+                    lambda: admission.release_closed(repo, self._gh, self._cplat),
+                )
         else:
             log.warning("tick_step_skipped", step="freeze_sweep", reason="no line repo")
         try:

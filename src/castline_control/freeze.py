@@ -19,9 +19,13 @@ FREEZE_TEXT = (
     "Castline froze this issue's text at triage. Workers build from this text only; "
     "later edits hold the item."
 )
+ANSWER_TEXT = (
+    "Castline recorded the owner's answer. The next worker gets it together with the frozen text."
+)
 HELD_TEXT = "Castline held this item: the issue was edited after triage."
 _FREEZE = re.compile(r"<!-- castline-freeze (\{[^\n]*\}) -->")
 _HELD = re.compile(r"<!-- castline-held (\{[^\n]*\}) -->")
+_ANSWER = re.compile(r"<!-- castline-answer (\{[^\n]*\}) -->")
 _SHA = re.compile(r"[0-9a-f]{64}")
 
 
@@ -37,6 +41,12 @@ class Frozen:
     body: str
     sha256: str
     frozen_at: str
+
+
+@dataclass(frozen=True)
+class Answer:
+    question: str
+    text: str
 
 
 def issue_sha256(title: str, body: str) -> str:
@@ -118,6 +128,35 @@ def parse_freeze(keys: Keys, comment_body: str) -> Frozen | None:
     if frozen.sha256 != issue_sha256(title, body):
         return None
     return frozen
+
+
+def answer_comment(
+    keys: Keys, repo: str, number: int, question: str, text: str, at: str | None = None
+) -> str:
+    """The signed comment that carries an answer of the owner to the next worker."""
+    payload = {
+        "v": 1,
+        "repo": repo,
+        "issue": number,
+        "question_b64": _b64(question),
+        "answer_b64": _b64(text),
+        "at": at or _now(),
+    }
+    return f"{ANSWER_TEXT}\n{_marker(keys, 'castline-answer', payload)}"
+
+
+def parse_answer(keys: Keys, comment_body: str, *, repo: str, number: int) -> Answer | None:
+    """The answer recorded for `repo`#`number`; None when absent, malformed or not signed."""
+    data = _verified(keys, _ANSWER, comment_body)
+    if data is None or data.get("repo") != repo or data.get("issue") != number:
+        return None
+    try:
+        return Answer(
+            question=base64.b64decode(data["question_b64"], validate=True).decode(),
+            text=base64.b64decode(data["answer_b64"], validate=True).decode(),
+        )
+    except (KeyError, TypeError, ValueError, binascii.Error):
+        return None
 
 
 def held_marker(keys: Keys, repo: str, number: int, live_sha: str, at: str | None = None) -> str:

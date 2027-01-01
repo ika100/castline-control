@@ -10,8 +10,8 @@ from typing import Any
 _REPO = r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+"
 _ISSUE_ID = re.compile(rf"({_REPO})#([0-9]+)")
 _SPEC_ID = re.compile(rf"({_REPO}):spec-([0-9]+)")
-_ISSUE_KEY = re.compile(r"issue-([0-9]+)")
-_SPEC_KEY = re.compile(r"(?:spec-)?([0-9]+)(?:-.*)?")
+_ISSUE_KEY = re.compile(r"(?:issue-|#)([0-9]+)")
+_SPEC_KEY = re.compile(r"(?:spec[- ])?([0-9]+)(?:-.*)?")
 
 WAITING_KINDS = ("escalation", "answer")
 
@@ -47,11 +47,11 @@ def format_item(item: Item) -> str:
 
 
 def from_key(repo: str, key: str) -> Item | None:
-    """The item of a dispatcher item key such as `issue-12` or `spec-001`."""
+    """The item of a dispatcher key (`issue-12`, `spec-001`) or of its name (`#12`, `spec 001`)."""
     m = _ISSUE_KEY.fullmatch(key)
     if m:
         return Item(repo, "issue", number=int(m.group(1)))
-    if key.startswith("spec-"):
+    if key.startswith(("spec-", "spec ")):
         m = _SPEC_KEY.fullmatch(key)
         if m:
             return Item(repo, "spec", spec=m.group(1))
@@ -90,11 +90,27 @@ def need_items(needs: Mapping[str, Any]) -> list[Mapping[str, Any]]:
     return [n for n in items if isinstance(n, dict)] if isinstance(items, list) else []
 
 
+def _of_item(item: Item, needs: Mapping[str, Any]) -> list[Mapping[str, Any]]:
+    return [n for n in need_items(needs) if _same(from_object(n.get("object") or {}), item)]
+
+
 def waits_for_answer(item: Item, needs: Mapping[str, Any]) -> bool:
-    return any(
-        n.get("kind") in WAITING_KINDS and _same(from_object(n.get("object") or {}), item)
-        for n in need_items(needs)
-    )
+    return any(n.get("kind") in WAITING_KINDS for n in _of_item(item, needs))
+
+
+def question_of(item: Item, needs: Mapping[str, Any]) -> str:
+    """The reason of the item's newest need that waits for an answer: what the owner answers."""
+    waiting = [n for n in _of_item(item, needs) if n.get("kind") in WAITING_KINDS]
+    newest = max(waiting, key=lambda n: str(n.get("since") or ""), default={})
+    return str(newest.get("reason") or "")
+
+
+def hold_reason(item: Item, needs: Mapping[str, Any]) -> str | None:
+    """Why the item is on hold; None when it is not."""
+    for need in _of_item(item, needs):
+        if need.get("kind") == "hold":
+            return str(need.get("reason") or "")
+    return None
 
 
 def _queued(queue: Any, item: Item) -> bool:
@@ -102,18 +118,21 @@ def _queued(queue: Any, item: Item) -> bool:
         return False
     for entry in queue:
         key = entry.get("item") if isinstance(entry, dict) else entry
-        if isinstance(key, str) and key == item.key:
+        if isinstance(key, str) and _same(from_key(item.repo, key), item):
             return True
     return False
+
+
+def of_slot(row: Mapping[str, Any], status: Mapping[str, Any], line_repo: str = "") -> Item | None:
+    """The item of a remote slot's row. The dispatcher's rows name no repo: it is the document's."""
+    repo = row.get("repo") or status.get("repo") or line_repo
+    return from_key(str(repo), str(row.get("item"))) if repo else None
 
 
 def building(item: Item, status: Mapping[str, Any]) -> bool:
     remote = (status.get("slots") or {}).get("remote") or []
     return any(
-        r.get("phase") == "building"
-        and r.get("repo") == item.repo
-        and _same(from_key(item.repo, str(r.get("item"))), item)
-        for r in remote
+        r.get("phase") == "building" and _same(of_slot(r, status, item.repo), item) for r in remote
     )
 
 
@@ -130,7 +149,7 @@ def state_of(item: Item, status: Mapping[str, Any], needs: Mapping[str, Any]) ->
     """Why an item waits for no answer: the first of building, held, stuck, budget, ready."""
     if building(item, status):
         return "building"
-    mine = [n for n in need_items(needs) if _same(from_object(n.get("object") or {}), item)]
+    mine = _of_item(item, needs)
     for n in mine:
         if n.get("kind") == "hold":
             return f"held: {n.get('reason')}"

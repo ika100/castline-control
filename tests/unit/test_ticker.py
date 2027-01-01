@@ -68,6 +68,20 @@ def test_four_steps_in_order(monkeypatch: pytest.MonkeyPatch) -> None:
     assert calls == ["refresh", "status", "sweep:o/line", "notify"]
 
 
+def test_every_tenth_tick_releases_the_holds_of_closed_issues(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ticker, calls = make(monkeypatch)
+    monkeypatch.setattr(
+        admission, "release_closed", lambda repo, gh, cplat: calls.append(f"release:{repo}")
+    )
+    for _ in range(9):
+        ticker.tick()
+    assert "release:o/line" not in calls
+    ticker.tick()
+    assert calls[-4:] == ["status", "sweep:o/line", "release:o/line", "notify"]
+
+
 def test_failing_step_does_not_stop_the_others(monkeypatch: pytest.MonkeyPatch) -> None:
     ticker, calls = make(monkeypatch, sync_fails=True)
     ticker.tick()

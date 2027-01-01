@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
-from castline_control import freeze, keys
+from castline_control import freeze, items, keys
 from castline_control.cplat import Cplat
 from castline_control.github_app import GitHubApp, GitHubUnavailable
 from castline_control.keys import Keys
@@ -18,6 +18,10 @@ TRIAGED_LABEL = "triaged"
 WRITER_ROLES = frozenset({"admin", "maintain", "write"})
 APPROVED_STATES = frozenset({"approved", "building"})
 HOLD_REASON = "issue edited after triage"
+ANSWERS_HEAD = (
+    "Answers of the owner to earlier questions about this issue, recorded by Castline. "
+    "They are part of the task and win over the issue's text below."
+)
 GONE_REASON = (
     "the freeze comment of #{number} is gone or invalid; "
     "remove castline-frozen and apply triaged again to re-freeze"
@@ -180,8 +184,45 @@ def _edited(
     return True
 
 
-def _frozen_issue(frozen: freeze.Frozen) -> dict[str, str]:
-    return {"title": frozen.title, "body": frozen.body}
+def _answers(
+    gh: _Github, keyset: Keys, number: int, comments: list[Any], since: str | None
+) -> list[freeze.Answer]:
+    """The owner's recorded answers since the triage, oldest first, each once."""
+    found: list[tuple[datetime, freeze.Answer]] = []
+    for comment in comments:
+        created = _time(comment.get("created_at"))
+        if not gh.authored_by_app(comment) or created < _time(since):
+            continue
+        answer = freeze.parse_answer(keyset, comment.get("body") or "", repo=gh.repo, number=number)
+        if answer is not None:
+            found.append((created, answer))
+    return list(dict.fromkeys(a for _, a in sorted(found, key=lambda pair: pair[0])))
+
+
+def _frozen_issue(frozen: freeze.Frozen, answers: list[freeze.Answer]) -> dict[str, str]:
+    """The frozen text, after the answers: the dispatcher hands a worker the issue's text only (it
+    takes an answer along only for a spec) and cuts the end of a long one."""
+    if not answers:
+        return {"title": frozen.title, "body": frozen.body}
+    parts = [ANSWERS_HEAD]
+    parts += [
+        f"Question: {a.question}\nAnswer: {a.text}" if a.question else f"Answer: {a.text}"
+        for a in answers
+    ]
+    return {
+        "title": frozen.title,
+        "body": "\n\n".join([*parts, "The issue's text:", frozen.body]),
+    }
+
+
+def record_answer(
+    repo: str, number: int, question: str, text: str, gh: GitHubApp, keys: Keys
+) -> None:
+    """Keep an answer of the owner on the issue, signed, for the next claim of the item."""
+    _Github(gh, repo).post(
+        f"/repos/{repo}/issues/{number}/comments",
+        {"body": freeze.answer_comment(keys, repo, number, question, text)},
+    )
 
 
 def _label_names(issue: dict[str, Any]) -> set[str]:
@@ -217,11 +258,12 @@ def _decide_issue(request: dict[str, Any], gh: _Github, cplat: Cplat, keyset: Ke
     if frozen is None:
         _edited(gh, cplat, keyset, number, comments, live_sha)
         return _decline(GONE_REASON.format(number=number))
+    answers = _answers(gh, keyset, number, comments, triaged_at)
     if frozen.sha256 != live_sha:
         _edited(gh, cplat, keyset, number, comments, live_sha)
     elif not labelled:
         gh.post(f"/repos/{gh.repo}/issues/{number}/labels", {"labels": [FROZEN_LABEL]})
-    return Verdict(admit=True, value=value, issue=_frozen_issue(frozen))
+    return Verdict(admit=True, value=value, issue=_frozen_issue(frozen, answers))
 
 
 def decide(request: dict[str, Any], gh: GitHubApp, cplat: Cplat, keys: Keys) -> Verdict:
@@ -235,19 +277,49 @@ def decide(request: dict[str, Any], gh: GitHubApp, cplat: Cplat, keys: Keys) -> 
     return _decline(f"unknown item kind {request.get('kind')!r}")
 
 
+def _hold_if_edited(api: _Github, cplat: Cplat, keys: Keys, issue: dict[str, Any]) -> bool:
+    """Hold a frozen issue whose live text differs from the frozen one; True if held now."""
+    number = int(issue["number"])
+    comments = api.pages(f"/repos/{api.repo}/issues/{number}/comments")
+    frozen = _valid_freeze(api, keys, number, comments, None)
+    live_sha = freeze.issue_sha256(str(issue.get("title") or ""), str(issue.get("body") or ""))
+    if frozen is not None and frozen.sha256 == live_sha:
+        return False
+    return _edited(api, cplat, keys, number, comments, live_sha)
+
+
 def sweep(repo: str, gh: GitHubApp, cplat: Cplat, keys: Keys) -> list[int]:
     """Hold every open issue labelled castline-frozen whose text changed; the ones held now."""
     api = _Github(gh, repo)
-    held: list[int] = []
-    for issue in api.pages(f"/repos/{repo}/issues", labels=FROZEN_LABEL, state="open"):
-        if "pull_request" in issue:
+    return [
+        int(issue["number"])
+        for issue in api.pages(f"/repos/{repo}/issues", labels=FROZEN_LABEL, state="open")
+        if "pull_request" not in issue and _hold_if_edited(api, cplat, keys, issue)
+    ]
+
+
+def landing_hold(repo: str, number: int, gh: GitHubApp, cplat: Cplat, keys: Keys) -> str | None:
+    """Why the finished change of an issue may not be merged now: the item's hold, after a last
+    look at the issue's text (the sweep may not have seen the latest edit yet)."""
+    api = _Github(gh, repo)
+    issue = api.get(f"/repos/{repo}/issues/{number}")
+    if isinstance(issue, dict) and FROZEN_LABEL in _label_names(issue):
+        _hold_if_edited(api, cplat, keys, issue)
+    return items.hold_reason(items.Item(repo, "issue", number=number), cplat.needs())
+
+
+def release_closed(repo: str, gh: GitHubApp, cplat: Cplat) -> list[int]:
+    """Clear control's own holds on issues that are closed: nothing is left to decide there."""
+    api = _Github(gh, repo)
+    released: list[int] = []
+    for need in items.need_items(cplat.needs()):
+        item = items.from_object(need.get("object") or {})
+        if need.get("kind") != "hold" or need.get("reason") != HOLD_REASON:
             continue
-        number = int(issue["number"])
-        comments = api.pages(f"/repos/{repo}/issues/{number}/comments")
-        frozen = _valid_freeze(api, keys, number, comments, None)
-        live_sha = freeze.issue_sha256(str(issue.get("title") or ""), str(issue.get("body") or ""))
-        if (frozen is None or frozen.sha256 != live_sha) and _edited(
-            api, cplat, keys, number, comments, live_sha
-        ):
-            held.append(number)
-    return held
+        if item is None or item.repo != repo or item.number is None:
+            continue
+        issue = api.get(f"/repos/{repo}/issues/{item.number}")
+        if isinstance(issue, dict) and issue.get("state") == "closed":
+            cplat.release(item.key)
+            released.append(item.number)
+    return released

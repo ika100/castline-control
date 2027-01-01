@@ -3,6 +3,15 @@
 All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+
+- Pass the owner's answer to the next worker of a stopped issue; before, the worker asked the same question again.
+- Ask the owner before the finished change of an issue edited after triage is merged.
+- Clear the hold of an edited issue once the issue is closed.
+- Show the item a slot builds (it read "None") and each stopped item once.
+
 ## [0.1.1] - 2026-12-31
 
 ### Fixed

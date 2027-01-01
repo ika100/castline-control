@@ -79,6 +79,8 @@ def _fake_github(request: httpx.Request) -> httpx.Response:
         return httpx.Response(201, json={"token": "ghs_fake", "expires_at": expires})
     if re.fullmatch(r"/repos/[^/]+/[^/]+/issues/\d+", path):
         return httpx.Response(200, json={"number": ANSWER_ISSUE})
+    if request.method == "POST" and re.fullmatch(r"/repos/[^/]+/[^/]+/issues/\d+/comments", path):
+        return httpx.Response(201, json={"id": 1})
     return httpx.Response(404, json={"message": "Not Found"})
 
 

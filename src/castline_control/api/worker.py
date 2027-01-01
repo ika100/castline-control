@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import uuid
 from collections.abc import Callable
@@ -13,6 +14,7 @@ from fastapi import APIRouter, Depends, Path, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 
+from castline_control import admission, items
 from castline_control import keys as keys_module
 from castline_control.claim_desk import ClaimBusyError, ClaimDesk
 from castline_control.cplat import Cplat, CplatError
@@ -105,6 +107,28 @@ def _expected_value(deps: WorkerDeps, repo: str, claim_id: str) -> str | None:
     return keys_module.admission_value(deps.keys, repo, item)
 
 
+def _hold_landing(deps: WorkerDeps, claim_id: str, raw: bytes) -> bytes:
+    """The outcome to report for a finished change. The dispatcher merges a `ready-to-land` unit
+    even when its item is on hold, so such a unit is reported as waiting for the owner instead."""
+    repo = deps.settings.castline_line_repo or ""
+    item = items.from_key(repo, keys_module.item_key_of_claim(claim_id) or "")
+    if item is None or item.number is None:
+        return raw
+    reason = admission.landing_hold(repo, item.number, deps.github, deps.cplat, deps.keys)
+    if reason is None:
+        return raw
+    doc = json.loads(raw)
+    change = doc.get("pull_request") or "the change"
+    doc["outcome"] = "escalated"
+    doc["escalation"] = {
+        "cause": "decision",
+        "reason": f"{reason}: {change} was built from the text as it was at triage and is not "
+        "merged. Should it be merged as it is, or what should change?",
+    }
+    log.warning("landing held: claim %s: %s", claim_id, reason)
+    return json.dumps(doc).encode()
+
+
 def worker_router(
     deps: Callable[[Request], WorkerDeps] = deps_from_state,
 ) -> APIRouter:
@@ -143,6 +167,13 @@ def worker_router(
         ):
             raise not_held(claim_id)
         raw = await request.body()
+        if body.outcome == "ready-to-land":
+            try:
+                raw = await run_in_threadpool(_hold_landing, d, claim_id, raw)
+            except GitHubUnavailable as exc:
+                raise ApiError(503, "github_unavailable", "GitHub did not answer; retry") from exc
+            except CplatError as exc:
+                raise ApiError(503, "dispatcher_failed", exc.message) from exc
         directory = d.settings.outcomes
         directory.mkdir(parents=True, exist_ok=True)
         path = directory / f"{claim_id}.{uuid.uuid4()}.json"
