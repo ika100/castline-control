@@ -1,0 +1,4 @@
+# CI files and Castline's own limits need the owner's review: a Castline unit can never change them on its own
+# (castline threat model). Takes effect once main requires reviews from code owners.
+/.github/ @ika100
+/.platform/ @ika100
