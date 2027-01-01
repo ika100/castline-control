@@ -1,0 +1,12 @@
+# Dispatcher policy of this line repo, read from main by castline-control's cplat. The dispatcher obeys this file, not
+# the install command: usd_per_day must be the same amount as the server's --daily-budget-usd.
+slots: 2
+budget:
+  mode: cost
+  usd_per_day: 30
+sources: [issues]
+ready:
+  exclude_labels: [blocked]
+gates:
+  approve_specs: human
+  merge: green-ci
