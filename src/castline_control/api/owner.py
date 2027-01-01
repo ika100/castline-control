@@ -1,7 +1,7 @@
 """Owner calls: status, pause, resume, answer. Every route sits behind `require_owner`.
 
 Dependencies come from `app.state` (or from `deps` when one is given): `settings`, `cplat`,
-`github` (GitHubApp), `reports` (WorkerReports), `slot_labels` (SlotLabels), `clock`.
+`github` (GitHubApp), `keys` (Keys), `reports` (WorkerReports), `slot_labels` (SlotLabels), `clock`.
 """
 
 from __future__ import annotations
@@ -13,7 +13,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
 
-from castline_control import items, status_view
+from castline_control import admission, items, status_view
 from castline_control.cplat import Cplat, CplatError
 from castline_control.errors import ApiError
 from castline_control.github_app import GitHubUnavailable
@@ -30,6 +30,10 @@ def _failed(exc: CplatError) -> ApiError:
 
 def _unknown(item_id: str) -> ApiError:
     return ApiError(404, "unknown_item", f"unknown item {item_id}")
+
+
+def _github_down() -> ApiError:
+    return ApiError(503, "github_unavailable", "GitHub did not answer; try again")
 
 
 def owner_router(deps: Any = None) -> APIRouter:
@@ -100,9 +104,18 @@ def owner_router(deps: Any = None) -> APIRouter:
         status, needs = snapshot(d)
         if item.kind == "issue" and not items.known(item, status, needs):
             _require_issue(d, item, item_id)
-        if not items.waits_for_answer(item, needs):
+        if items.building(item, status) or not items.waits_for_answer(item, needs):
             state = items.state_of(item, status, needs)
             raise ApiError(409, "not_waiting", f"item {item_id} is {state}, it waits for no answer")
+        if item.number is not None:
+            # first, so the next claim finds it; the dispatcher hands an answer on only for a spec
+            question = items.question_of(item, needs)
+            try:
+                admission.record_answer(
+                    item.repo, item.number, question, body.text, d.github, d.keys
+                )
+            except GitHubUnavailable as exc:
+                raise _github_down() from exc
         try:
             delivered = d.cplat.answer(items.cplat_item(item), body.text)
         except CplatError as exc:
@@ -121,7 +134,7 @@ def owner_router(deps: Any = None) -> APIRouter:
                 token=d.github.control_token(),
             )
         except GitHubUnavailable as exc:
-            raise ApiError(503, "github_unavailable", "GitHub did not answer; try again") from exc
+            raise _github_down() from exc
         if response.status_code == 404:
             raise _unknown(item_id)
 

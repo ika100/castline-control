@@ -141,3 +141,33 @@ def test_control_credential_unknown_when_unset() -> None:
     [cred] = _build(_status())["credentials"]
     assert cred["name"] == "claude credential (control)"
     assert cred["expiry_unknown"] is True
+
+
+def test_building_slot_as_the_dispatcher_prints_it() -> None:
+    row = {"slot": 1, "claim_id": "issue-12.1-aa", "phase": "building", "item": "#12"}
+    for status in (_status(repo=REPO), _status()):
+        doc = _build({**status, "slots": {"total": 2, "remote": [row]}})
+        assert doc["slots"][0]["item_id"] == "o/r#12"
+
+
+def test_only_the_newest_escalation_of_an_item_is_listed() -> None:
+    def stop(number: int, since: str, kind: str = "escalation") -> dict[str, Any]:
+        obj = {"repo": REPO, "issue": number}
+        return {"kind": kind, "reason": since, "since": since, "object": obj}
+
+    needs = [
+        stop(3, "2026-12-24T09:00:00Z"),
+        stop(3, "2026-12-24T10:00:00Z"),
+        stop(3, "2026-12-24T08:00:00Z", "hold"),
+        stop(4, "2026-12-24T09:30:00Z"),
+    ]
+    listed = [(n["item_id"], n["kind"], n["reason"]) for n in _build(_status(), needs)["needs"]]
+    assert listed == [
+        ("o/r#3", "escalation", "2026-12-24T10:00:00Z"),
+        ("o/r#3", "hold", "2026-12-24T08:00:00Z"),
+        ("o/r#4", "escalation", "2026-12-24T09:30:00Z"),
+    ]
+    # answered and built again: its stop is over
+    row = {"slot": 1, "claim_id": "issue-4.2-aa", "phase": "building", "item": "#4"}
+    again = _build(_status(slots={"total": 2, "remote": [row]}), needs)
+    assert "o/r#4" not in {n["item_id"] for n in again["needs"]}

@@ -8,10 +8,11 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from castline_control import freeze, keys
 from castline_control.api.owner import owner_router
 from castline_control.cplat import CplatError
 from castline_control.errors import install_handlers
-from castline_control.github_app import AdminCheck
+from castline_control.github_app import AdminCheck, GitHubUnavailable
 from castline_control.settings import Settings
 from castline_control.slot_labels import SlotLabels
 from castline_control.worker_reports import WorkerReports
@@ -19,6 +20,7 @@ from castline_control.worker_reports import WorkerReports
 LINE = "o/line"
 NOW = datetime(2026, 12, 24, 12, 0, tzinfo=UTC)
 AUTH = {"Authorization": "Bearer admin"}
+KEYS = keys.derive("pem")
 
 
 class FakeCplat:
@@ -70,6 +72,8 @@ class FakeGitHubApp:
     def __init__(self) -> None:
         self.issue_status = 200
         self.paths: list[str] = []
+        self.comments: list[str] = []
+        self.down = False
 
     def user_admin(self, token: str, repo: str) -> AdminCheck:
         if token == "admin":
@@ -79,7 +83,12 @@ class FakeGitHubApp:
     def control_token(self) -> str:
         return "ctl"
 
-    def api(self, method: str, path: str, *, token: str | None = None) -> httpx.Response:
+    def api(self, method: str, path: str, *, token: str | None = None, **kw: Any) -> httpx.Response:
+        if self.down:
+            raise GitHubUnavailable("down")
+        if method == "POST":
+            self.comments.append(kw["json"]["body"])
+            return httpx.Response(201)
         self.paths.append(path)
         return httpx.Response(self.issue_status)
 
@@ -93,6 +102,7 @@ def env(tmp_path: Path) -> tuple[TestClient, FakeCplat, FakeGitHubApp, FastAPI]:
     app.state.settings = Settings(castline_repos=LINE, castline_system_repo="o/sys")
     app.state.cplat = cplat
     app.state.github = gh
+    app.state.keys = KEYS
     app.state.reports = WorkerReports(tmp_path / "workers")
     app.state.slot_labels = SlotLabels()
     app.state.clock = lambda: NOW
@@ -186,6 +196,40 @@ def test_answer_waiting_item(env: Any) -> None:
     assert r.json() == {"item_id": f"{LINE}#14", "state": "answered"}
     assert cplat.answers == [("#14", "go")]
     assert gh.paths == []  # the dispatcher knows the item: no GitHub lookup
+    (comment,) = gh.comments
+    assert freeze.parse_answer(KEYS, comment, repo=LINE, number=14) == freeze.Answer(
+        "escalation reason", "go"
+    )
+
+
+def test_answer_is_kept_with_the_newest_question(env: Any) -> None:
+    client, cplat, gh, _ = env
+    first, second = _need("escalation", 14), _need("escalation", 14)
+    cplat.need_items = [
+        {**second, "reason": "second question", "since": "2026-12-24T11:00:00Z"},
+        {**first, "reason": "first question"},
+    ]
+    assert _answer(client).status_code == 200
+    answer = freeze.parse_answer(KEYS, gh.comments[0], repo=LINE, number=14)
+    assert answer == freeze.Answer("second question", "go")
+
+
+def test_answer_that_cannot_be_kept_is_not_delivered(env: Any) -> None:
+    client, cplat, gh, _ = env
+    cplat.need_items = [_need("escalation", 14)]
+    gh.down = True
+    r = _answer(client)
+    assert (r.status_code, r.json()["detail"]["code"]) == (503, "github_unavailable")
+    assert cplat.answers == []
+
+
+def test_an_answered_item_that_builds_again_takes_no_second_answer(env: Any) -> None:
+    client, cplat, _, _ = env
+    cplat.need_items = [_need("escalation", 14)]
+    cplat.remote = [{"phase": "building", "item": "#14", "slot": 1}]  # as the dispatcher prints it
+    r = _answer(client)
+    assert r.status_code == 409
+    assert "is building" in r.json()["detail"]["message"]
 
 
 @pytest.mark.parametrize(

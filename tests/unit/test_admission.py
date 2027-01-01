@@ -200,3 +200,93 @@ def test_sweep_ignores_pull_requests_and_unedited_issues(env):
     env.gh.labels.add("castline-frozen")
     assert admission.sweep(env.s.LINE, env.app, env.cplat, env.keys) == []
     assert env.dispatcher.holds == []
+
+
+# ----- answers of the owner
+
+
+def _frozen(env):
+    env.gh.add_comment(freeze_comment(env, "Crash on start", "It crashes.\nSteps: run it."))
+    env.gh.labels.add("castline-frozen")
+
+
+def _record(env, question: str, text: str) -> None:
+    admission.record_answer(env.s.LINE, 12, question, text, env.app, env.keys)
+
+
+def test_answers_reach_the_next_claim_before_the_frozen_text(env):
+    _frozen(env)
+    _record(env, "Which colour?", "Blue")
+    _record(env, "", "Use the second option")
+    _record(env, "Which colour?", "Blue")  # sent twice: kept once
+    verdict = decide(env, env.s.issue_request(12))
+    assert verdict.admit is True
+    assert verdict.issue["title"] == "Crash on start"
+    body = verdict.issue["body"]
+    assert body.count("Question: Which colour?\nAnswer: Blue") == 1
+    assert body.index("Blue") < body.index("Answer: Use the second option")
+    assert body.endswith("The issue's text:\n\nIt crashes.\nSteps: run it.")
+    assert env.dispatcher.holds == []  # an answer is no edit
+
+
+def test_forged_foreign_and_old_answers_do_not_count(env):
+    _frozen(env)
+    good = freeze.answer_comment(env.keys, env.s.LINE, 12, "q", "evil")
+    env.gh.add_comment(good, app_id=None, login="mallory")
+    env.gh.add_comment(good.replace('"issue":12', '"issue":13'))
+    env.gh.add_comment(freeze.answer_comment(env.keys, env.s.LINE, 99, "q", "evil"))
+    env.gh.add_comment(freeze.answer_comment(env.keys, env.s.LINE, 12, "q", "before the triage"))
+    env.gh.comments[-1]["created_at"] = "2026-12-24T08:00:00Z"
+    verdict = decide(env, env.s.issue_request(12))
+    assert verdict.issue == {"title": "Crash on start", "body": "It crashes.\nSteps: run it."}
+
+
+# ----- a finished change of a held item
+
+
+def _landing_hold(env) -> str | None:
+    return admission.landing_hold(env.s.LINE, 12, env.app, env.cplat, env.keys)
+
+
+def test_landing_hold_sees_an_edit_the_sweep_missed(env):
+    _frozen(env)
+    assert _landing_hold(env) is None
+    env.gh.issue["body"] = "edited"
+    env.dispatcher.need("hold", "issue edited after triage", 12)  # what the raised hold shows as
+    assert _landing_hold(env) == "issue edited after triage"
+    assert env.dispatcher.holds == [("issue-12", "issue edited after triage")]
+    # the owner answered: the hold is gone, the same text holds nothing again
+    env.dispatcher.needs.clear()
+    assert _landing_hold(env) is None
+
+
+def test_release_closed_clears_only_controls_holds_of_closed_issues():
+    states = {12: "closed", 13: "open", 14: "closed"}
+
+    def need(kind: str, number: int, reason: str, repo: str = "o/line") -> dict[str, Any]:
+        return {"kind": kind, "reason": reason, "object": {"repo": repo, "issue": number}}
+
+    class Gh:
+        def control_token(self) -> str:
+            return "t"
+
+        def api(self, method: str, path: str, **_: Any) -> Any:
+            number = int(path.rsplit("/", 1)[1])
+            return SimpleNamespace(status_code=200, json=lambda: {"state": states[number]})
+
+    released: list[str] = []
+    edited = admission.HOLD_REASON
+    cplat = SimpleNamespace(
+        needs=lambda: {
+            "items": [
+                need("hold", 12, edited),
+                need("hold", 13, edited),
+                need("hold", 14, "held by a person"),
+                need("escalation", 14, edited),
+                need("hold", 12, edited, "x/y"),
+            ]
+        },
+        release=released.append,
+    )
+    assert admission.release_closed("o/line", Gh(), cplat) == [12]  # type: ignore[arg-type]
+    assert released == ["issue-12"]

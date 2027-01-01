@@ -72,3 +72,20 @@ def test_known() -> None:
     assert not items.known(ITEM, STATUS, {"items": []})
     assert items.known(ITEM, {**STATUS, "queue": ["issue-14"]}, {"items": []})
     assert items.known(ITEM, STATUS, {"items": [_need("hold", 14)]})
+
+
+def test_the_dispatchers_own_names_and_rows() -> None:
+    # `cplat dispatch status --json` names items `#14` and `spec 001`, and its rows name no repo
+    assert items.from_key(REPO, "#14") == ITEM
+    assert items.from_key(REPO, "spec 001") == items.Item(REPO, "spec", spec="001")
+    row = {"phase": "building", "item": "#14", "slot": 1}
+    assert items.of_slot(row, {"repo": REPO}) == ITEM
+    assert items.of_slot(row, {}) is None
+    assert items.building(ITEM, {"repo": REPO, "slots": {"remote": [row]}})
+    assert not items.building(ITEM, {"repo": "x/y", "slots": {"remote": [row]}})
+    assert items.state_of(ITEM, {**STATUS, "queue": [{"item": "#14"}]}, {"items": []}) == "ready"
+
+
+def test_hold_reason() -> None:
+    assert items.hold_reason(ITEM, {"items": [_need("hold", 14, "why")]}) == "why"
+    assert items.hold_reason(ITEM, {"items": [_need("hold", 15), _need("stuck", 14)]}) is None

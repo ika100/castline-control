@@ -245,6 +245,11 @@ class Cplat:
         args = ["dispatch", "hold", item, "--reason", reason, "--repo", str(self.line_clone)]
         self._checked(args, timeout=HOLD_TIMEOUT, what="hold command")
 
+    def release(self, item: str) -> None:
+        """Clear the hold control raised on the item."""
+        args = ["dispatch", "hold", item, "--clear", "--repo", str(self.line_clone)]
+        self._checked(args, timeout=HOLD_TIMEOUT, what="hold command")
+
     def notify_once(self, system_clone: Path) -> None:
         args = ["notify", "--once", "--repo-dir", str(system_clone)]
         self._checked(args, timeout=NOTIFY_TIMEOUT, what="notify command")
