@@ -241,6 +241,28 @@ def test_forged_foreign_and_old_answers_do_not_count(env):
     assert verdict.issue == {"title": "Crash on start", "body": "It crashes.\nSteps: run it."}
 
 
+def test_an_issue_held_before_its_build_is_built_from_the_frozen_text_and_the_answer(env):
+    _frozen(env)
+    env.gh.issue["body"] = "edited"
+    admission.sweep(env.s.LINE, env.app, env.cplat, env.keys)
+    assert env.dispatcher.holds == [("issue-12", admission.HOLD_REASON)]
+    assert admission.frozen_text_gone(env.s.LINE, 12, env.app, env.keys) is None
+    _record(env, admission.HELD_QUESTION, "Build it as it was")
+    env.dispatcher.holds.clear()  # what releasing the hold does
+    admission.sweep(env.s.LINE, env.app, env.cplat, env.keys)
+    verdict = decide(env, env.s.issue_request(12))
+    assert env.dispatcher.holds == []  # the same edit holds nothing again
+    assert "Answer: Build it as it was" in verdict.issue["body"]
+    assert verdict.issue["body"].endswith("It crashes.\nSteps: run it.")
+
+
+def test_frozen_text_gone_names_the_way_out(env):
+    env.gh.labels.add("castline-frozen")
+    reason = admission.frozen_text_gone(env.s.LINE, 12, env.app, env.keys)
+    assert reason is not None
+    assert "apply triaged again" in reason
+
+
 # ----- a finished change of a held item
 
 

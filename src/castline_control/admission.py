@@ -17,10 +17,14 @@ FROZEN_LABEL = "castline-frozen"
 TRIAGED_LABEL = "triaged"
 WRITER_ROLES = frozenset({"admin", "maintain", "write"})
 APPROVED_STATES = frozenset({"approved", "building"})
-HOLD_REASON = "issue edited after triage"
+HOLD_REASON = items.HOLD_REASON
 ANSWERS_HEAD = (
     "Answers of the owner to earlier questions about this issue, recorded by Castline. "
     "They are part of the task and win over the issue's text below."
+)
+HELD_QUESTION = (
+    "The issue was edited after triage. Should it be built from the text as it was at triage "
+    "(below), or what should change?"
 )
 GONE_REASON = (
     "the freeze comment of #{number} is gone or invalid; "
@@ -223,6 +227,17 @@ def record_answer(
         f"/repos/{repo}/issues/{number}/comments",
         {"body": freeze.answer_comment(keys, repo, number, question, text)},
     )
+
+
+def frozen_text_gone(repo: str, number: int, gh: GitHubApp, keys: Keys) -> str | None:
+    """Why no answer can release the held issue: nothing is left to build from until it is triaged
+    again. None when its frozen text is there."""
+    api = _Github(gh, repo)
+    _, triaged_at = _triaged_by_writer(api, number)
+    comments = api.pages(f"/repos/{repo}/issues/{number}/comments")
+    if _valid_freeze(api, keys, number, comments, triaged_at) is None:
+        return GONE_REASON.format(number=number)
+    return None
 
 
 def _label_names(issue: dict[str, Any]) -> set[str]:

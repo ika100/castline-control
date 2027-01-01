@@ -104,20 +104,33 @@ def owner_router(deps: Any = None) -> APIRouter:
         status, needs = snapshot(d)
         if item.kind == "issue" and not items.known(item, status, needs):
             _require_issue(d, item, item_id)
-        if items.building(item, status) or not items.waits_for_answer(item, needs):
+        waits = items.waits_for_answer(item, needs)
+        held = not waits and items.held_by_edit(item, needs)
+        if items.building(item, status) or not (waits or held):
             state = items.state_of(item, status, needs)
             raise ApiError(409, "not_waiting", f"item {item_id} is {state}, it waits for no answer")
         if item.number is not None:
             # first, so the next claim finds it; the dispatcher hands an answer on only for a spec
-            question = items.question_of(item, needs)
+            question = admission.HELD_QUESTION if held else items.question_of(item, needs)
             try:
+                gone = (
+                    admission.frozen_text_gone(item.repo, item.number, d.github, d.keys)
+                    if held
+                    else None
+                )
+                if gone:
+                    raise ApiError(409, "not_waiting", gone)
                 admission.record_answer(
                     item.repo, item.number, question, body.text, d.github, d.keys
                 )
             except GitHubUnavailable as exc:
                 raise _github_down() from exc
         try:
-            delivered = d.cplat.answer(items.cplat_item(item), body.text)
+            if held:  # never built: the dispatcher has no stop to answer, only a hold to clear
+                d.cplat.release(item.key)
+                delivered = True
+            else:
+                delivered = d.cplat.answer(items.cplat_item(item), body.text)
         except CplatError as exc:
             raise _failed(exc) from exc
         if not delivered:

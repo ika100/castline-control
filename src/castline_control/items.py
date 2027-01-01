@@ -14,6 +14,7 @@ _ISSUE_KEY = re.compile(r"(?:issue-|#)([0-9]+)")
 _SPEC_KEY = re.compile(r"(?:spec[- ])?([0-9]+)(?:-.*)?")
 
 WAITING_KINDS = ("escalation", "answer")
+HOLD_REASON = "issue edited after triage"  # the one hold control raises itself
 
 
 @dataclass(frozen=True)
@@ -111,6 +112,13 @@ def hold_reason(item: Item, needs: Mapping[str, Any]) -> str | None:
         if need.get("kind") == "hold":
             return str(need.get("reason") or "")
     return None
+
+
+def held_by_edit(item: Item, needs: Mapping[str, Any]) -> bool:
+    """True when control itself holds the issue for an edit: the owner's answer may release it."""
+    return item.kind == "issue" and any(
+        n.get("kind") == "hold" and n.get("reason") == HOLD_REASON for n in _of_item(item, needs)
+    )
 
 
 def _queued(queue: Any, item: Item) -> bool:
