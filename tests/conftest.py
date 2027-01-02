@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -18,6 +19,7 @@ from castline_control import keys as keys_module
 from castline_control.cplat import clone_path
 from castline_control.main import create_app
 from castline_control.settings import Settings
+from scripts import pinned_cplat as pinned
 
 LINE = "o/line"
 SYSTEM = "o/system"
@@ -96,6 +98,20 @@ def app_pem() -> str:
         serialization.PrivateFormat.PKCS8,
         serialization.NoEncryption(),
     ).decode()
+
+
+@pytest.fixture()
+def pinned_cplat(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> pinned.PinnedCplat:
+    """The real `cplat` of the Dockerfile's sdlc-foundry release, first on PATH (ADR-002)."""
+    try:
+        found = pinned.ensure(Path(__file__).resolve().parents[1])
+    except RuntimeError as error:
+        pytest.fail(str(error))  # never a skip: a gate that checked nothing must fail
+    monkeypatch.setenv("PATH", f"{found.bin_dir}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("CPLAT_PLATFORM", str(found.platform))
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    return found
 
 
 @pytest.fixture()

@@ -38,6 +38,7 @@ tasks:
   covers: [AC-002.4, AC-002.5]
   parallel_safe: true
   depends_on: [t1]
+  done: true
 - id: t6
   title: Status schema 2 with auth mode, start holds, plan usage and the budget of api-key only
   files: [src/castline_control/status_view.py, tests/unit/test_status_view.py, tests/unit/test_owner_api.py]
@@ -57,6 +58,7 @@ tasks:
   parallel_safe: false
   depends_on: []
   added_by: red-check
+  done: true
 human_steps: ['Before this image is promoted, make sure castline-gitops'' system.yaml sets CASTLINE_CLAUDE_AUTH (subscription
     or api-key) on castline-control in every environment, and CASTLINE_DAILY_BUDGET_USD on an api-key install; from this release
     there is no default and control stays not ready without it.', 'Right after the image reaches an environment, change budget

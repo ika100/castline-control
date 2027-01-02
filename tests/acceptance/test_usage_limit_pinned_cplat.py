@@ -75,7 +75,7 @@ def _outcome(claim: dict[str, Any], name: str, **over: Any) -> dict[str, Any]:
             "by_model": {},
             "model": "claude-sonnet-5-5",
             "cost_usd": None,
-            "complete": False,
+            "complete": True,  # as every real session reports; an incomplete one holds starts that day
         },
         "readings": None,
         "reset_at": None,
