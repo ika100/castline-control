@@ -34,12 +34,14 @@ tasks:
   covers: [AC-002.3, AC-002.5, AC-002.6, AC-002.8]
   parallel_safe: true
   depends_on: [t2]
+  done: true
 - id: t5
   title: Pin sdlc-foundry v6.3.0 and run the pinned cplat in tests
   files: [Dockerfile, scripts/pinned_cplat.py, tests/conftest.py, tests/unit/test_pinned_cplat.py, docs/project-notes.md]
   covers: [AC-002.4, AC-002.5]
   parallel_safe: true
   depends_on: [t1]
+  done: true
 - id: t6
   title: Status schema 2 with auth mode, start holds, plan usage and the budget of api-key only
   files: [src/castline_control/status_view.py, tests/unit/test_status_view.py, tests/unit/test_owner_api.py]
