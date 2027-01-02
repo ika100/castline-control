@@ -6,8 +6,8 @@
   and owner call becomes one `cplat` subprocess of the pinned sdlc-foundry release (v6.0.0, the first release with
   specs 262 to 265): `dispatch claim`, `dispatch report-claim`, `dispatch status --json`, `needs --json`,
   `dispatch pause --drain`, `dispatch resume`, `dispatch answer`, `dispatch hold`, `notify --once`. Control keeps no lease,
-  retry, line, budget or liveness state. Its only in-memory data are a display map `claim_id -> worker_id` (lost on
-  restart, then `worker_id: null`) and a 60 s cache of owner sign-in checks.
+  retry, line, budget or liveness state. Its only own data are a display map `claim_id -> worker_id` (kept in
+  `slot-labels.json`), the start of each wait for a pull request's checks (in memory) and a 60 s cache of owner sign-in checks.
 - **Control never runs `cplat dispatch start`.** The loop would start local units inside the control pod. The work a
   cycle does for remote claims already happens in the verbs control calls: `claim` and `report-claim` expire leases,
   advance landings and publish needs (spec 265), and `dispatch status` expires and publishes too. A 60 s ticker in
@@ -100,7 +100,8 @@ All under `src/castline_control/`.
 | `settings.py` | `Settings` from env (pydantic-settings); `missing()` lists unset required keys | new |
 | `errors.py` | `ApiError(status, code, message)` and its handler → `{"detail": {"code", "message"}}` | new |
 | `worker_reports.py` | store and read worker check reports (`<state>/workers/<worker_id>.json`) | new |
-| `slot_labels.py` | in-memory `claim_id -> worker_id` (thread-safe) | new |
+| `slot_labels.py` | `claim_id -> worker_id` for the display (thread-safe, kept in a file) | new |
+| `landing.py` | keeps a finished change with its worker until its pull request's checks have ended | new |
 | `runner.py` | `Runner` protocol, `SubprocessRunner` (timeouts, env, detach on deadline) | new |
 | `cplat.py` | typed wrappers of the `cplat` verbs; env for each call | new |
 | `repo_sync.py` | clone and fast-forward the line repo and its system repo | new |
@@ -167,6 +168,8 @@ then body validation (422), then the admission header on claim calls.
 1. header missing → `403`; `claim_id` not of the form `<key>.<n>-<8 hex>` → `403`; header ≠ recomputed value → `403`;
    body `admission_value` ≠ header or body `claim_id` ≠ path → `403`. Code `claim_not_held`, message
    `this slot does not hold claim <claim_id>` (the same text in every case).
+   `ready-to-land`: `503 checks_running` while a check of the pull request still runs (at most 30 minutes), then the
+   look at the issue's text and hold; a held item is reported as `escalated`.
 2. write the body to `<state>/outcomes/<claim_id>.<n>.json`, run `cplat dispatch report-claim <file> --repo <clone>`.
 3. exit 0 and a line `already reported: …` → `200 {"result": "already reported"}`; exit 0 → `200 {"result": "reported"}`;
    exit 3 → `200 {"result": "stale"}`; exit 1 with `unknown claim` or `admission value of … does not match` →
@@ -290,6 +293,7 @@ Status text:
 line: running
 slot 1: idle
 slot 2: building owner/repo#12 since 2026-12-24T10:00:00Z (lease until 13:00:00Z, worker castline-worker-1)
+        or, when its worker is lost: slot 2: waiting owner/repo#12: its worker castline-worker-1 is gone; handed out again after 13:00:00Z
 needs:
   escalation owner/repo#14: <reason> (since 2026-12-24T09:00:00Z; answer: castline answer owner/repo#14 <text>)
   budget: <reason> (since …)

@@ -106,6 +106,15 @@ def test_status_text_matches_the_design_example(capsys: pytest.CaptureFixture[st
     assert seen[0].headers["authorization"] == "Bearer tok"
 
 
+def test_status_text_names_a_lost_worker(capsys: pytest.CaptureFixture[str]) -> None:
+    slots = [STATUS["slots"][0], {**STATUS["slots"][1], "worker_lost": True}]
+    _, out, _, _ = run(["status"], httpx.Response(200, json={**STATUS, "slots": slots}), capsys)
+    assert (
+        "slot 2: waiting owner/repo#12: its worker castline-worker-1 is gone; "
+        "handed out again after 13:00:00Z\n"
+    ) in out
+
+
 def test_status_text_with_nothing_to_show(capsys: pytest.CaptureFixture[str]) -> None:
     doc = {
         **STATUS,

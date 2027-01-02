@@ -9,7 +9,7 @@ from typing import Any
 from castline_control import items
 from castline_control.settings import Settings
 from castline_control.slot_labels import SlotLabels
-from castline_control.worker_reports import Report
+from castline_control.worker_reports import MAX_AGE, Report
 
 WINDOW = timedelta(days=14)
 NEED_KINDS = ("hold", "escalation", "stuck", "answer", "budget")
@@ -43,8 +43,26 @@ def line_state(status: Mapping[str, Any]) -> str:
     return "paused, drained"
 
 
+def _worker_lost(
+    claim: Mapping[str, Any], labels: SlotLabels | None, reporting: set[str], now: datetime
+) -> bool:
+    """True when nobody builds the unit any more, although its claim lasts until the lease ends:
+    its worker asked for other work, or sent no report for longer than a running one does."""
+    claim_id = str(claim.get("claim_id"))
+    worker = labels.get(claim_id) if labels else None
+    if labels is None or worker is None:
+        return False
+    since = parse_time(claim.get("claimed_at"))
+    silent = worker not in reporting and since is not None and now - since > MAX_AGE
+    return labels.dropped(claim_id) or silent
+
+
 def _slots(
-    status: Mapping[str, Any], labels: SlotLabels | None, line_repo: str
+    status: Mapping[str, Any],
+    labels: SlotLabels | None,
+    line_repo: str,
+    reporting: set[str],
+    now: datetime,
 ) -> list[dict[str, Any]]:
     slots = status.get("slots") or {}
     remote = [r for r in slots.get("remote") or [] if r.get("phase") == "building"]
@@ -60,6 +78,7 @@ def _slots(
                     "item_id": None,
                     "since": None,
                     "lease_expires_at": None,
+                    "worker_lost": False,
                 }
             )
             continue
@@ -73,6 +92,7 @@ def _slots(
                 "item_id": items.format_item(item) if item else None,
                 "since": utc_z(claim.get("claimed_at")),
                 "lease_expires_at": utc_z(claim.get("lease_expires_at")),
+                "worker_lost": _worker_lost(claim, labels, reporting, now),
             }
         )
     return rows
@@ -192,7 +212,9 @@ def build(
     return {
         "schema": 1,
         "line_state": line_state(status),
-        "slots": _slots(status, labels, settings.castline_line_repo or ""),
+        "slots": _slots(
+            status, labels, settings.castline_line_repo or "", {r.worker_id for r in reports}, now
+        ),
         "needs": need_rows,
         "budget": _budget(status, need_rows, now),
         "credentials": _credentials(reports, settings, now),

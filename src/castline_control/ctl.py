@@ -22,6 +22,11 @@ def _time_of_day(value: str) -> str:
 def _slot_line(number: int, slot: dict[str, Any]) -> str:
     if slot.get("state") != "building":
         return f"slot {number}: idle"
+    if slot.get("worker_lost"):
+        return (
+            f"slot {number}: waiting {slot.get('item_id')}: its worker {slot.get('worker_id')} is "
+            f"gone; handed out again after {_time_of_day(str(slot.get('lease_expires_at')))}"
+        )
     text = f"slot {number}: building {slot.get('item_id')} since {slot.get('since')}"
     details = []
     if slot.get("lease_expires_at"):

@@ -21,6 +21,7 @@ from castline_control.claim_desk import ClaimDesk
 from castline_control.cplat import ClaimResult, CplatError, ReportResult
 from castline_control.errors import install_handlers
 from castline_control.github_app import GitHubUnavailable, UnitToken
+from castline_control.landing import CheckWait
 from castline_control.settings import Settings
 from castline_control.slot_labels import SlotLabels
 from castline_control.worker_reports import WorkerReports
@@ -91,6 +92,7 @@ class Env:
         app.state.github = self.github
         app.state.reports = WorkerReports(self.settings.workers)
         app.state.slot_labels = self.labels
+        app.state.check_wait = CheckWait()
         app.state.keys = self.keys
         app.state.clock = lambda: NOW
         app.include_router(worker_router())
@@ -266,6 +268,42 @@ def test_a_finished_change_of_a_held_item_waits_for_the_owner(
     assert sent["escalation"]["reason"].startswith("issue edited after triage: https://x/pull/3")
     assert len(sent["escalation"]["reason"]) <= 300  # the dispatcher shows no more
     assert {**sent, "outcome": 0, "escalation": 0} == {**body, "outcome": 0, "escalation": 0}
+
+
+def test_an_edit_made_while_the_checks_run_stops_the_merge(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    steps: list[str] = []
+    running = True
+
+    def must_wait(_self: CheckWait, claim_id: str, repo: str, change: str, *_: Any) -> bool:
+        assert (claim_id, repo, change) == (CLAIM, LINE, "https://x/pull/3")
+        steps.append("checks")
+        return running
+
+    def landing_hold(*_: Any) -> str | None:
+        steps.append("issue")
+        return "issue edited after triage"
+
+    monkeypatch.setattr(CheckWait, "must_wait", must_wait)
+    monkeypatch.setattr(admission, "landing_hold", landing_hold)
+    body = _body(env, outcome="ready-to-land", pull_request="https://x/pull/3", escalation=None)
+    url = f"/v1/claims/{CLAIM}/outcome"
+    r = env.client.post(url, json=body, headers=env.headers())
+    assert (r.status_code, r.json()["detail"]["code"]) == (503, "checks_running")
+    assert env.cplat.reported == []
+    running = False
+    assert env.client.post(url, json=body, headers=env.headers()).status_code == 200
+    assert steps == ["checks", "checks", "issue"]  # the look at the issue comes last
+    assert json.loads(env.cplat.reported[-1])["outcome"] == "escalated"
+
+
+def test_a_worker_that_asks_again_has_lost_its_unit(env: Env) -> None:
+    env.labels.set(CLAIM, "w1")
+    env.client.post("/v1/slots/claim", json={"worker_id": "w2"}, headers=AUTH)
+    assert env.labels.dropped(CLAIM) is False
+    env.client.post("/v1/slots/claim", json={"worker_id": "w1"}, headers=AUTH)
+    assert env.labels.dropped(CLAIM) is True
 
 
 @pytest.mark.parametrize(

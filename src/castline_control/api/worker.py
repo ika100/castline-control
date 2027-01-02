@@ -21,6 +21,7 @@ from castline_control.cplat import Cplat, CplatError
 from castline_control.errors import ApiError
 from castline_control.github_app import GitHubApp, GitHubUnavailable
 from castline_control.keys import Keys
+from castline_control.landing import CheckWait
 from castline_control.settings import Settings
 from castline_control.slot_labels import SlotLabels
 from castline_control.worker_auth import admission_header, not_held, require_worker
@@ -39,6 +40,7 @@ class WorkerDeps:
     github: GitHubApp
     reports: WorkerReports
     slot_labels: SlotLabels
+    check_wait: CheckWait
     keys: Keys
     clock: Callable[[], datetime]
 
@@ -53,6 +55,7 @@ def deps_from_state(request: Request) -> WorkerDeps:
         github=state.github,
         reports=state.reports,
         slot_labels=state.slot_labels,
+        check_wait=state.check_wait,
         keys=state.keys,
         clock=getattr(state, "clock", None) or (lambda: datetime.now(UTC)),
     )
@@ -109,16 +112,19 @@ def _expected_value(deps: WorkerDeps, repo: str, claim_id: str) -> str | None:
 
 def _hold_landing(deps: WorkerDeps, claim_id: str, raw: bytes) -> bytes:
     """The outcome to report for a finished change. The dispatcher merges a `ready-to-land` unit
-    even when its item is on hold, so such a unit is reported as waiting for the owner instead."""
+    even when its item is on hold, so such a unit is reported as waiting for the owner instead. The
+    look at the item comes last, once the checks have ended: the dispatcher then merges at once."""
     repo = deps.settings.castline_line_repo or ""
     item = items.from_key(repo, keys_module.item_key_of_claim(claim_id) or "")
     if item is None or item.number is None:
         return raw
+    doc = json.loads(raw)
+    change = str(doc.get("pull_request") or "the change")
+    if deps.check_wait.must_wait(claim_id, repo, change, deps.github, deps.cplat, deps.clock()):
+        raise ApiError(503, "checks_running", f"the checks of {change} still run; retry")
     reason = admission.landing_hold(repo, item.number, deps.github, deps.cplat, deps.keys)
     if reason is None:
         return raw
-    doc = json.loads(raw)
-    change = doc.get("pull_request") or "the change"
     doc["outcome"] = "escalated"
     doc["escalation"] = {
         "cause": "decision",
@@ -138,6 +144,7 @@ def worker_router(
     @router.post("/v1/slots/claim")
     async def claim(body: ClaimRequest, request: Request) -> Response:
         d = deps(request)
+        await run_in_threadpool(d.slot_labels.asks_for_work, body.worker_id)
         try:
             result = await run_in_threadpool(d.claims.claim)
         except ClaimBusyError as exc:
