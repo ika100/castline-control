@@ -178,7 +178,16 @@ def test_a_missing_app_installation_on_the_line_repo_fails_only_that_row(world):
     report_checks(world)
     world.gh.installed = {STORE}
     failing = _failing(world)
-    assert set(failing) == {f"app installed on {LINE}"}
+    # one control token comes from the line repo's installation: every GitHub row needs it
+    assert set(failing) == {
+        f"app installed on {LINE}",
+        "run store private",
+        "run store writable",
+        "branch protection on main",
+        "secret scanning and push protection",
+    }
+    assert f"app installed on {STORE}" not in failing
+    assert "github app key" not in failing
     _fix_is_one_short_line(failing[f"app installed on {LINE}"])
     assert checks(world)["budget policy"]["status"] == "ok"
 

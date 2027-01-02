@@ -48,7 +48,7 @@ def _report_checks(world, worker_id="w1", checks=None, expires="2026-12-29T00:00
 
 def test_status_idle_line_shows_two_idle_slots_and_budget(world):  # AC-001.6
     doc = _status(world)
-    assert doc["schema"] == 1
+    assert doc["schema"] == 2
     assert doc["line_state"] == "running"
     assert [s["state"] for s in doc["slots"]] == ["idle", "idle"]
     assert all(
@@ -611,7 +611,7 @@ def test_check_passes_when_everything_is_in_place(world):  # AC-001.11
 
 
 def test_check_lists_every_failing_piece_in_one_run_with_fixes(build_world):  # AC-001.11
-    world = build_world(drop=("CLAUDE_CODE_OAUTH_TOKEN",))
+    world = build_world(drop=("ANTHROPIC_API_KEY", "CASTLINE_DAILY_BUDGET_USD"))
     world.gh.app_ok = False
     world.gh.installed = set()
     world.gh.store_private = False
