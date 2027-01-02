@@ -11,6 +11,7 @@ REPO = "o/r"
 
 
 def _settings(**kw: Any) -> Settings:
+    kw.setdefault("castline_claude_auth", "api-key")
     return Settings(castline_repos=REPO, **kw)
 
 
@@ -192,3 +193,124 @@ def test_only_the_newest_escalation_of_an_item_is_listed() -> None:
     row = {"slot": 1, "claim_id": "issue-4.2-aa", "phase": "building", "item": "#4"}
     again = _build(_status(slots={"total": 2, "remote": [row]}), needs)
     assert "o/r#4" not in {n["item_id"] for n in again["needs"]}
+
+
+def _plan(**kw: Any) -> dict[str, Any]:
+    base: dict[str, Any] = {
+        "source": "reading",
+        "read_at": "2026-12-24T11:55:30Z",
+        "five_hour": {"used": 83, "stop": 80, "resets_at": "2026-12-24T15:45:00Z"},
+        "seven_day": {
+            "used": 41,
+            "pace": 46,
+            "target": 92,
+            "resets_at": "2026-12-28T00:00:00Z",
+        },
+        "hold": None,
+        "limit_until": None,
+        "first_reading": False,
+        "new_reading": False,
+    }
+    return {**base, **kw}
+
+
+def _sub() -> Settings:
+    return _settings(castline_claude_auth="subscription")
+
+
+def test_schema_2_api_key_has_budget_and_no_plan_usage() -> None:
+    doc = _build(_status())
+    assert doc["schema"] == 2
+    assert doc["auth_mode"] == "api-key"
+    assert doc["budget"] is not None
+    assert doc["plan_usage"] is None
+
+
+def test_subscription_has_plan_usage_and_no_budget() -> None:
+    doc = _build(_status(plan=_plan()), settings=_sub())
+    assert doc["auth_mode"] == "subscription"
+    assert doc["budget"] is None
+    assert doc["plan_usage"] == {
+        "source": "reading",
+        "read_at": "2026-12-24T11:55:30Z",
+        "age_minutes": 4,
+        "five_hour": {"used_percent": 83, "stop_percent": 80, "resets_at": "2026-12-24T15:45:00Z"},
+        "week": {
+            "used_percent": 41,
+            "pace_percent": 46,
+            "target_percent": 92,
+            "resets_at": "2026-12-28T00:00:00Z",
+        },
+    }
+
+
+def test_plan_usage_limit_source_and_missing_read_at() -> None:
+    doc = _build(_status(plan=_plan(source="limit", read_at=None)), settings=_sub())
+    assert doc["plan_usage"]["source"] == "usage-limit message"
+    assert doc["plan_usage"]["age_minutes"] is None
+    future = _plan(read_at="2026-12-24T12:30:00Z")
+    assert _build(_status(plan=future), settings=_sub())["plan_usage"]["age_minutes"] == 0
+
+
+def test_plan_usage_null_without_plan_object() -> None:
+    assert _build(_status(plan=None), settings=_sub())["plan_usage"] is None
+
+
+def test_no_auth_mode_has_neither() -> None:
+    doc = _build(_status(plan=_plan()), settings=Settings(castline_repos=REPO))
+    assert doc["auth_mode"] is None
+    assert doc["budget"] is None
+    assert doc["plan_usage"] is None
+
+
+def test_start_holds_plan_hold_until_variants() -> None:
+    def holds(plan: dict[str, Any]) -> list[dict[str, Any]]:
+        status = _status(plan=plan, cost={"limit_usd": None})
+        return _build(status, settings=_sub())["start_holds"]
+
+    at_stop = _plan(hold="plan window 83 % >= 80 %")
+    assert holds(at_stop) == [
+        {"reason": "plan window 83 % >= 80 %", "until": "2026-12-24T15:45:00Z"}
+    ]
+    below = _plan(hold="weekly pace", five_hour={"used": 10, "stop": 80, "resets_at": "x"})
+    assert holds(below) == [{"reason": "weekly pace", "until": "2026-12-28T00:00:00Z"}]
+    limited = _plan(hold="usage limit", limit_until="2026-12-24T14:00:00+00:00")
+    assert holds(limited) == [{"reason": "usage limit", "until": "2026-12-24T14:00:00Z"}]
+
+
+def test_start_holds_order_and_no_repeat() -> None:
+    need = {"kind": "budget", "reason": "b", "since": "2026-12-24T09:00:00Z", "object": {}}
+    status = _status(
+        paused={"at": "x"},
+        plan=_plan(hold="plan window", first_reading=True),
+        held=[
+            {"reason": "budget", "detail": "plan window"},
+            {"reason": "budget", "detail": "daily limit reached"},
+            {"reason": "budget", "detail": "daily limit reached"},
+            {"reason": "other", "detail": "ignored"},
+        ],
+        starts={"text": "daily limit reached"},
+    )
+    reasons = [h["reason"] for h in _build(status, [need], settings=_sub())["start_holds"]]
+    assert reasons == [
+        "paused",
+        "budget",
+        "plan window",
+        "plan usage unknown (waiting for the first reading)",
+        "budget policy does not match the install: run castline check",
+    ]
+    without_need = _build(status, settings=_sub())["start_holds"]
+    assert "daily limit reached" in [h["reason"] for h in without_need]
+    assert next(h for h in _build(status, [need], settings=_sub())["start_holds"])["until"] is None
+
+
+def test_start_hold_new_reading_text_is_passed_as_printed() -> None:
+    text = "plan usage unknown (waiting for the new reading)"
+    status = _status(plan=_plan(new_reading=True), held=[{"reason": "budget", "detail": text}])
+    holds = _build(status, settings=_sub())["start_holds"]
+    assert holds[0] == {"reason": text, "until": None}
+
+
+def test_no_start_holds_when_policy_agrees() -> None:
+    settings = _settings(castline_daily_budget_usd="20")
+    assert _build(_status(), settings=settings)["start_holds"] == []
