@@ -59,7 +59,7 @@ def render_status(doc: dict[str, Any]) -> str:
         f"${float(budget.get('daily_usd', 0)):.2f} today, resets {budget.get('resets_at')}"
     )
     if budget.get("usage_unknown"):
-        text += ", usage unknown"
+        text += ", the cost of some work was not reported"
     if budget.get("reached"):
         text += ", reached"
     lines.append(text)
