@@ -194,10 +194,30 @@ def test_notify_failure_raises():
         c.notify_once(Path("/x"))
 
 
-def test_call_env_passes_the_claude_credentials_when_set():
+_BOTH = {"ANTHROPIC_API_KEY": "inherited-k", "CLAUDE_CODE_OAUTH_TOKEN": "inherited-t"}
+
+
+def _env(**kw: Any) -> dict[str, str]:
     from castline_control.cplat import call_env
 
-    base = Settings(castline_repos="acme/line")
-    assert "ANTHROPIC_API_KEY" not in call_env(base, "t", {})
-    keyed = Settings(castline_repos="acme/line", anthropic_api_key="k")
-    assert call_env(keyed, "t", {})["ANTHROPIC_API_KEY"] == "k"
+    both = {"anthropic_api_key": "k", "claude_code_oauth_token": "t"}
+    settings = Settings(castline_repos="acme/line", _env_file=None, **both, **kw)
+    return call_env(settings, "tok", dict(_BOTH))
+
+
+def test_call_env_api_key_mode_carries_only_the_api_key():
+    env = _env(castline_claude_auth="api-key")
+    assert env["ANTHROPIC_API_KEY"] == "k"
+    assert "CLAUDE_CODE_OAUTH_TOKEN" not in env
+
+
+def test_call_env_subscription_mode_carries_only_the_oauth_token():
+    env = _env(castline_claude_auth="subscription")
+    assert env["CLAUDE_CODE_OAUTH_TOKEN"] == "t"
+    assert "ANTHROPIC_API_KEY" not in env
+
+
+def test_call_env_without_a_mode_carries_neither():
+    env = _env()
+    assert "ANTHROPIC_API_KEY" not in env
+    assert "CLAUDE_CODE_OAUTH_TOKEN" not in env

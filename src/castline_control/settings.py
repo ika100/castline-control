@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from pathlib import Path
 from typing import Literal
 
@@ -32,7 +33,8 @@ class Settings(BaseSettings):
     castline_worker_auth: str | None = None
     claude_code_oauth_token: str | None = None
     anthropic_api_key: str | None = None
-    castline_claude_auth: Literal["subscription", "api-key"] = "subscription"
+    castline_claude_auth: str | None = None
+    castline_daily_budget_usd: str | None = None
     castline_claude_expires_at: str | None = None
     castline_state_dir: Path = Field(default=Path("/var/lib/castline"))
     castline_tick_seconds: int = 60
@@ -52,13 +54,44 @@ class Settings(BaseSettings):
         repos = self.repos
         return repos[0] if repos else None
 
+    @property
+    def auth_mode(self) -> Literal["subscription", "api-key"] | None:
+        """The Claude auth mode (trimmed, lower-cased); None when unset or not a known mode."""
+        value = (self.castline_claude_auth or "").strip().lower()
+        if value == "subscription":
+            return "subscription"
+        if value == "api-key":
+            return "api-key"
+        return None
+
+    @property
+    def daily_budget_usd(self) -> float | None:
+        """`CASTLINE_DAILY_BUDGET_USD` as a positive finite number, else None."""
+        try:
+            value = float((self.castline_daily_budget_usd or "").strip())
+        except ValueError:
+            return None
+        return value if math.isfinite(value) and value > 0 else None
+
     def missing(self) -> list[str]:
         """Names of required environment variables that are unset or empty."""
-        claude = "CLAUDE_CODE_OAUTH_TOKEN"
-        if self.castline_claude_auth == "api-key":
-            claude = "ANTHROPIC_API_KEY"
-        names = [claude if n == "CLAUDE_CODE_OAUTH_TOKEN" else n for n in REQUIRED]
-        return [name for name in names if not getattr(self, name.lower())]
+        mode = self.auth_mode
+        names: list[str] = []
+        for name in REQUIRED:
+            if name != "CLAUDE_CODE_OAUTH_TOKEN":
+                names.append(name)
+            elif mode is None:
+                names.append("CASTLINE_CLAUDE_AUTH")
+            elif mode == "api-key":
+                names.append("ANTHROPIC_API_KEY")
+            else:
+                names.append(name)
+        return [name for name in names if not self._value(name)]
+
+    def _value(self, name: str) -> object:
+        if name == "CASTLINE_CLAUDE_AUTH":
+            return self.auth_mode
+        return getattr(self, name.lower())
 
     @property
     def xdg_state(self) -> Path:
