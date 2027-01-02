@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
+from castline_control import budget_policy
 from castline_control.cplat import Cplat, CplatError
 from castline_control.github_app import GitHubApp
 from castline_control.settings import Settings
@@ -54,7 +55,15 @@ def run_checks(
     store = settings.cplat_runs_repo or ""
     checks: list[Check] = []
     add = checks.append
+    mode = settings.auth_mode
 
+    add(
+        _run(
+            "claude auth mode",
+            "set CASTLINE_CLAUDE_AUTH to subscription or api-key",
+            lambda: mode is not None,
+        )
+    )
     add(
         _run(
             "github app key",
@@ -145,26 +154,43 @@ def run_checks(
         )
     )
 
-    budget_fix = f"set budget.usd_per_day in .platform/dispatch.yml of {line}"
+    if mode == "api-key":
+        add(
+            _run(
+                "daily budget setting",
+                "set CASTLINE_DAILY_BUDGET_USD to the daily budget in USD "
+                "(re-run the install with it)",
+                lambda: settings.daily_budget_usd is not None,
+            )
+        )
 
-    def budget() -> bool | str:
+    policy_fix = budget_policy.fix(mode, settings.daily_budget_usd, line)
+
+    def policy() -> bool | str:
         try:
             status = cplat.status()
         except CplatError as exc:
             return exc.message.splitlines()[0] if exc.message else False
-        limit = (status.get("cost") or {}).get("limit_usd")
-        return isinstance(limit, int | float) and limit > 0
-
-    add(_run("daily budget setting", budget_fix, budget))
-
-    add(
-        _run(
-            "claude credential (control)",
-            "set CLAUDE_CODE_OAUTH_TOKEN (subscription, from claude setup-token) "
-            "or ANTHROPIC_API_KEY (api-key)",
-            lambda: bool(settings.claude_code_oauth_token or settings.anthropic_api_key),
+        return (
+            budget_policy.mismatch(status, mode, settings.daily_budget_usd) is None
+            and mode is not None
         )
-    )
+
+    if mode is None:
+        add(_run("budget policy", policy_fix, lambda: False))
+    else:
+        add(_run("budget policy", policy_fix, policy))
+
+    if mode == "subscription":
+        credential_fix = "set CLAUDE_CODE_OAUTH_TOKEN (from claude setup-token)"
+        has_credential = bool(settings.claude_code_oauth_token)
+    elif mode == "api-key":
+        credential_fix = "set ANTHROPIC_API_KEY"
+        has_credential = bool(settings.anthropic_api_key)
+    else:
+        credential_fix = "set CASTLINE_CLAUDE_AUTH first, then the credential of that mode"
+        has_credential = False
+    add(_run("claude credential (control)", credential_fix, lambda: has_credential))
 
     stored = reports.current(now)
     for report in stored:
