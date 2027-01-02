@@ -102,7 +102,7 @@ def build_world(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, pem: str) -> Ca
             # the default world is an API-key install with a daily budget of 20 USD (AC-002.8)
             "CASTLINE_CLAUDE_AUTH": "api-key",
             "CASTLINE_DAILY_BUDGET_USD": "20",
-            "ANTHROPIC_API_KEY": "sk-ant-test",
+            "ANTHROPIC_API_KEY": "sk-ant-test",  # pragma: allowlist secret
             **(env or {}),
         }
         for k in _ENV_UNSET:

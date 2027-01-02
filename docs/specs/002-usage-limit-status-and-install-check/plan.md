@@ -48,12 +48,14 @@ tasks:
   covers: [AC-002.1, AC-002.2, AC-002.3, AC-002.4, AC-002.5, AC-002.6]
   parallel_safe: true
   depends_on: [t2, t4]
+  done: true
 - id: t7
   title: Install check rows that follow the auth mode, with the budget policy row
   files: [src/castline_control/install_check.py, tests/unit/test_install_check.py]
   covers: [AC-002.7]
   parallel_safe: true
   depends_on: [t2, t4]
+  done: true
 - id: deps
   title: 'Add the missing dependencies: fixture pinned_cplat'
   files: [devbox.json, devbox.lock, pyproject.toml, uv.lock]
