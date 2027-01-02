@@ -3,10 +3,20 @@
 All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.2.0] - 2027-01-02
+
+### Added
+
+- On a Claude subscription `castline status` shows the plan's usage (5-hour window and week), the reset times and the
+  age of the reading, and every reason why no new work is handed out.
+- `castline check` compares the Claude auth mode with `budget` in the line repo's `.platform/dispatch.yml`.
 
 ### Changed
 
+- **The line repo's policy must fit the Claude auth mode, else nothing is handed out.** A subscription needs
+  `budget: {mode: plan}` without a limit in USD or tokens; an API key needs `mode: cost` with the installed daily amount.
+  Change `.platform/dispatch.yml` together with this update.
+- sdlc-foundry v6.3.0.
 - `castline status` says "the cost of some work was not reported" in the budget line instead of "usage unknown".
 - `castline status` says so when a unit has lost its worker, and when it is handed out again, instead of "building" for
   up to three hours. `GET /v1/status` has the new field `slots[].worker_lost`.
