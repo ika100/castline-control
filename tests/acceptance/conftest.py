@@ -99,6 +99,10 @@ def build_world(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, pem: str) -> Ca
             "CASTLINE_WORKER_AUTH": WORKER_TOKEN,
             "CLAUDE_CODE_OAUTH_TOKEN": "claude-token",
             "CASTLINE_STATE_DIR": str(tmp_path / "state"),
+            # the default world is an API-key install with a daily budget of 20 USD (AC-002.8)
+            "CASTLINE_CLAUDE_AUTH": "api-key",
+            "CASTLINE_DAILY_BUDGET_USD": "20",
+            "ANTHROPIC_API_KEY": "sk-ant-test",
             **(env or {}),
         }
         for k in _ENV_UNSET:
