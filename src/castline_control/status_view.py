@@ -6,7 +6,7 @@ from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from castline_control import items
+from castline_control import budget_policy, items
 from castline_control.settings import Settings
 from castline_control.slot_labels import SlotLabels
 from castline_control.worker_reports import MAX_AGE, Report
@@ -171,6 +171,83 @@ def _budget(
     }
 
 
+def _obj(value: Any) -> Mapping[str, Any]:
+    return value if isinstance(value, Mapping) else {}
+
+
+def _plan_usage(status: Mapping[str, Any], now: datetime) -> dict[str, Any] | None:
+    plan = status.get("plan")
+    if not isinstance(plan, Mapping):
+        return None
+    source = plan.get("source")
+    read_at = parse_time(plan.get("read_at"))
+    age = max(0, int((now - read_at).total_seconds() // 60)) if read_at else None
+    five, week = _obj(plan.get("five_hour")), _obj(plan.get("seven_day"))
+    return {
+        "source": "usage-limit message" if source == "limit" else source,
+        "read_at": utc_z(plan.get("read_at")),
+        "age_minutes": age,
+        "five_hour": {
+            "used_percent": five.get("used"),
+            "stop_percent": five.get("stop"),
+            "resets_at": utc_z(five.get("resets_at")),
+        },
+        "week": {
+            "used_percent": week.get("used"),
+            "pace_percent": week.get("pace"),
+            "target_percent": week.get("target"),
+            "resets_at": utc_z(week.get("resets_at")),
+        },
+    }
+
+
+def _plan_hold_until(plan: Mapping[str, Any]) -> str | None:
+    if plan.get("limit_until"):
+        return utc_z(plan.get("limit_until"))
+    five, week = _obj(plan.get("five_hour")), _obj(plan.get("seven_day"))
+    used, stop = five.get("used"), five.get("stop")
+    if isinstance(used, int | float) and isinstance(stop, int | float) and used >= stop:
+        return utc_z(five.get("resets_at"))
+    return utc_z(week.get("resets_at"))
+
+
+def _start_holds(
+    status: Mapping[str, Any],
+    need_rows: Sequence[Mapping[str, Any]],
+    settings: Settings,
+    now: datetime,
+) -> list[dict[str, Any]]:
+    holds: list[dict[str, Any]] = []
+
+    def add(reason: str, until: str | None) -> None:
+        if all(h["reason"] != reason for h in holds):
+            holds.append({"reason": reason, "until": until})
+
+    plan = _obj(status.get("plan"))
+    plan_hold = plan.get("hold")
+    budget_need = any(n["kind"] == "budget" for n in need_rows)
+    if status.get("paused") is not None:
+        add("paused", None)
+    if budget_need:
+        midnight = (now + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+        add("budget", midnight.strftime("%Y-%m-%dT%H:%M:%SZ"))
+    if plan_hold is not None:
+        add(str(plan_hold), _plan_hold_until(plan))
+    if plan.get("first_reading") is True:
+        add("plan usage unknown (waiting for the first reading)", None)
+    starts_text = _obj(status.get("starts")).get("text")
+    for entry in status.get("held") or []:
+        if not isinstance(entry, Mapping) or entry.get("reason") != "budget":
+            continue
+        detail = str(entry.get("detail") or "")
+        if detail == plan_hold or (budget_need and detail == starts_text):
+            continue
+        add(detail, None)
+    if budget_policy.mismatch(dict(status), settings.auth_mode, settings.daily_budget_usd):
+        add(budget_policy.POLICY_REASON, None)
+    return holds
+
+
 def _credential(name: str, expires: Any, now: datetime) -> dict[str, Any] | None:
     parsed = parse_time(expires)
     if parsed is not None and parsed - now > WINDOW:
@@ -210,12 +287,15 @@ def build(
     now = clock().astimezone(UTC)
     need_rows = _needs(needs, status, settings.castline_line_repo)
     return {
-        "schema": 1,
+        "schema": 2,
+        "auth_mode": settings.auth_mode,
         "line_state": line_state(status),
         "slots": _slots(
             status, labels, settings.castline_line_repo or "", {r.worker_id for r in reports}, now
         ),
         "needs": need_rows,
-        "budget": _budget(status, need_rows, now),
+        "budget": _budget(status, need_rows, now) if settings.auth_mode == "api-key" else None,
+        "plan_usage": _plan_usage(status, now) if settings.auth_mode == "subscription" else None,
+        "start_holds": _start_holds(status, need_rows, settings, now),
         "credentials": _credentials(reports, settings, now),
     }
