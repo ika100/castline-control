@@ -304,3 +304,4 @@ As the owner of an install on a Claude subscription, I want the line to follow m
 - 2027-01-02 approved
 - 2027-01-02 building
 - 2027-01-02 done
+- 2027-01-02 correction C1 approved by the user: tests/acceptance/test_owner_calls.py (sha256 679561a01ac34338216e0c5afed66439e0e2d333b09d623a5f1d2c8dab99c221)
