@@ -188,7 +188,7 @@ def test_expired_lease_is_not_handed_a_token(world):  # AC-001.4
 
 
 def test_restart_loses_no_started_unit(build_world):  # AC-001.4
-    """A restarted control keeps nothing: admissions are recomputed from the key, state is the dispatcher's."""
+    """A restarted control keeps only a display label: admissions are recomputed from the key, state is the dispatcher's."""
     from acceptance_support import OWNER
     from fastapi.testclient import TestClient
 
@@ -232,11 +232,11 @@ def test_restart_loses_no_started_unit(build_world):  # AC-001.4
     r = client.post("/v1/claims/issue-12.1-5f2a9c1e/outcome", json=body, headers=headers)
     assert r.status_code == 200
     assert len(second.dispatcher.calls_of("dispatch report-claim")) == 1
-    # the claim-to-worker display label is the one thing lost with the process
+    # the claim-to-worker display label is kept in a file, so status can tell a lost worker
     status = client.get("/v1/status", headers=OWNER).json()
     (building,) = [s for s in status["slots"] if s["state"] == "building"]
     assert building["claim_id"] == "issue-12.1-5f2a9c1e"
-    assert building["worker_id"] is None
+    assert building["worker_id"] == "castline-worker-1"
 
 
 def test_only_control_holds_run_store_credential(world):  # AC-001.4

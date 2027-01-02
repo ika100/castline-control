@@ -65,7 +65,8 @@ def test_building_slot_with_label_and_utc_times() -> None:
     ]
     labels = SlotLabels()
     labels.set("issue-12.1-aa", "w1")
-    doc = _build(_status(slots={"total": 2, "remote": remote}), labels=labels)
+    reports = [Report("w1", "2026-12-24T11:55:00Z", {})]
+    doc = _build(_status(slots={"total": 2, "remote": remote}), labels=labels, reports=reports)
     assert doc["slots"][0]["state"] == "idle"
     assert doc["slots"][1] == {
         "worker_id": "w1",
@@ -74,7 +75,27 @@ def test_building_slot_with_label_and_utc_times() -> None:
         "item_id": "o/r#12",
         "since": "2026-12-24T10:00:00Z",
         "lease_expires_at": "2026-12-24T14:00:00Z",
+        "worker_lost": False,
     }
+
+
+def test_a_building_unit_whose_worker_is_gone() -> None:
+    def lost(claimed: str, labels: SlotLabels | None, *reporting: str) -> bool:
+        claim = {"slot": 1, "claim_id": "c1", "phase": "building", "item": "#1"}
+        status = _status(slots={"total": 1, "remote": [{**claim, "claimed_at": claimed}]})
+        reports = [Report(w, "2026-12-24T11:59:00Z", {}) for w in reporting]
+        return bool(_build(status, labels=labels, reports=reports)["slots"][0]["worker_lost"])
+
+    labels = SlotLabels()
+    labels.set("c1", "w1")
+    old, new = "2026-12-24T11:30:00Z", "2026-12-24T11:40:00Z"
+    assert lost(old, labels, "w1", "w2") is False
+    assert lost(old, labels, "w2") is True  # no report for 25 minutes
+    assert lost(new, labels, "w2") is False  # its first report may still come
+    assert lost(old, None) is False
+    assert lost(old, SlotLabels()) is False  # worker not known
+    labels.asks_for_work("w1")
+    assert lost(new, labels, "w1") is True
 
 
 def test_line_state() -> None:

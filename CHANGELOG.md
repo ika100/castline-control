@@ -8,6 +8,12 @@ All notable changes to this project are documented here. The format follows
 ### Changed
 
 - `castline status` says "the cost of some work was not reported" in the budget line instead of "usage unknown".
+- `castline status` says so when a unit has lost its worker, and when it is handed out again, instead of "building" for
+  up to three hours. `GET /v1/status` has the new field `slots[].worker_lost`.
+
+### Fixed
+
+- An issue edited while the checks of its finished change run: the change is no longer merged without asking the owner.
 
 ## [0.1.3] - 2027-01-01
 

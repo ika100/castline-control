@@ -25,6 +25,7 @@ from .cplat import Cplat
 from .errors import install_handlers
 from .github_app import GitHubApp
 from .keys import derive
+from .landing import CheckWait
 from .logging_config import configure_logging
 from .metrics import MetricsMiddleware
 from .notify_config import write_notify_config
@@ -142,7 +143,8 @@ def create_app(
     app.state.sync = sync
     app.state.keys = keys
     app.state.reports = WorkerReports(settings.workers)
-    app.state.slot_labels = SlotLabels()
+    app.state.slot_labels = SlotLabels(settings.slot_labels)
+    app.state.check_wait = CheckWait()
     app.state.ticker = ticker
 
     app.add_middleware(MetricsMiddleware)

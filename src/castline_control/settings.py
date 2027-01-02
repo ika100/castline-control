@@ -73,5 +73,9 @@ class Settings(BaseSettings):
         return self.castline_state_dir / "workers"
 
     @property
+    def slot_labels(self) -> Path:
+        return self.castline_state_dir / "slot-labels.json"
+
+    @property
     def outcomes(self) -> Path:
         return self.castline_state_dir / "outcomes"
