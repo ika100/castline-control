@@ -16,6 +16,7 @@ from starlette.concurrency import run_in_threadpool
 
 from castline_control import admission, items
 from castline_control import keys as keys_module
+from castline_control.budget_policy import PolicyGate
 from castline_control.claim_desk import ClaimBusyError, ClaimDesk
 from castline_control.cplat import Cplat, CplatError
 from castline_control.errors import ApiError
@@ -43,6 +44,7 @@ class WorkerDeps:
     check_wait: CheckWait
     keys: Keys
     clock: Callable[[], datetime]
+    policy_gate: PolicyGate | None = None
 
 
 def deps_from_state(request: Request) -> WorkerDeps:
@@ -58,6 +60,7 @@ def deps_from_state(request: Request) -> WorkerDeps:
         check_wait=state.check_wait,
         keys=state.keys,
         clock=getattr(state, "clock", None) or (lambda: datetime.now(UTC)),
+        policy_gate=getattr(state, "policy_gate", None),
     )
 
 
@@ -145,6 +148,13 @@ def worker_router(
     async def claim(body: ClaimRequest, request: Request) -> Response:
         d = deps(request)
         await run_in_threadpool(d.slot_labels.asks_for_work, body.worker_id)
+        if d.policy_gate is not None:
+            try:
+                policy = await run_in_threadpool(d.policy_gate.check)
+            except CplatError as exc:
+                raise ApiError(503, "dispatcher_failed", exc.message) from exc
+            if policy is not None:
+                return Response(status_code=204, headers={"X-Castline-Reason": policy})
         try:
             result = await run_in_threadpool(d.claims.claim)
         except ClaimBusyError as exc:
