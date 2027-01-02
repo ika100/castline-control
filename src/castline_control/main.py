@@ -20,6 +20,7 @@ from . import __version__
 from .api.check import check_router
 from .api.owner import owner_router
 from .api.worker import worker_router
+from .budget_policy import PolicyGate
 from .claim_desk import ClaimDesk
 from .cplat import Cplat
 from .errors import install_handlers
@@ -145,6 +146,7 @@ def create_app(
     app.state.reports = WorkerReports(settings.workers)
     app.state.slot_labels = SlotLabels(settings.slot_labels)
     app.state.check_wait = CheckWait()
+    app.state.policy_gate = PolicyGate(cplat.status, settings)
     app.state.ticker = ticker
 
     app.add_middleware(MetricsMiddleware)

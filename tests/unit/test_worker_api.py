@@ -17,6 +17,7 @@ from fastapi.testclient import TestClient
 from castline_control import admission
 from castline_control import keys as keys_module
 from castline_control.api.worker import worker_router
+from castline_control.budget_policy import POLICY_REASON
 from castline_control.claim_desk import ClaimDesk
 from castline_control.cplat import ClaimResult, CplatError, ReportResult
 from castline_control.errors import install_handlers
@@ -174,6 +175,54 @@ def test_claim_failure_503(env: Env) -> None:
     r = env.client.post("/v1/slots/claim", json={"worker_id": "w"}, headers=AUTH)
     assert r.status_code == 503
     assert r.json()["detail"] == {"code": "dispatcher_failed", "message": "premise check failed"}
+
+
+class _Gate:
+    def __init__(self, answer: str | CplatError | None) -> None:
+        self.answer = answer
+
+    def check(self) -> str | None:
+        if isinstance(self.answer, CplatError):
+            raise self.answer
+        return self.answer
+
+
+def _with_gate(env: Env, answer: str | CplatError | None) -> list[int]:
+    env.client.app.state.policy_gate = _Gate(answer)  # type: ignore[attr-defined]
+    calls: list[int] = []
+    real = env.cplat.claim
+
+    def counted() -> ClaimResult:
+        calls.append(1)
+        return real()
+
+    env.client.app.state.claims = ClaimDesk(counted, lambda: NOW, wait=0.5)  # type: ignore[attr-defined]
+    return calls
+
+
+def test_claim_policy_mismatch_204_runs_no_claim_command(env: Env) -> None:
+    calls = _with_gate(env, POLICY_REASON)
+    r = env.client.post("/v1/slots/claim", json={"worker_id": "w"}, headers=AUTH)
+    assert r.status_code == 204
+    assert r.headers["X-Castline-Reason"] == POLICY_REASON
+    assert calls == []
+
+
+def test_claim_policy_status_failure_503_runs_no_claim_command(env: Env) -> None:
+    calls = _with_gate(env, CplatError("status failed", 1))
+    r = env.client.post("/v1/slots/claim", json={"worker_id": "w"}, headers=AUTH)
+    assert r.status_code == 503
+    assert r.json()["detail"] == {"code": "dispatcher_failed", "message": "status failed"}
+    assert calls == []
+
+
+def test_claim_with_agreeing_policy_passes_the_dispatchers_reason(env: Env) -> None:
+    calls = _with_gate(env, None)
+    env.cplat.claim_result = ClaimResult('{"claim": null}', {"claim": None, "reason": "budget"})
+    r = env.client.post("/v1/slots/claim", json={"worker_id": "w"}, headers=AUTH)
+    assert r.status_code == 204
+    assert r.headers["X-Castline-Reason"] == "budget"
+    assert calls == [1]
 
 
 def test_a_503_logs_its_reason_and_a_refusal_does_not(env: Env) -> None:
