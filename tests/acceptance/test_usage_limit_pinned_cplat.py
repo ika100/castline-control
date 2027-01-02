@@ -159,10 +159,12 @@ def test_a_usage_limit_outcome_holds_every_hand_off_until_its_reset(line, second
 def test_the_next_claim_after_the_limit_resumes_the_unit_at_the_reported_head(line):  # AC-002.4
     claim = _claim(line)
     head = line.real.push_branch(claim["branch"], "checkpoint.txt")
-    reset = _iso(datetime.now(UTC) + timedelta(seconds=4))
+    reset = _iso(datetime.now(UTC) + timedelta(seconds=8))
     done = _post(line, _outcome(claim, "usage-limit", head_commit=head, reset_at=reset))
     assert done.status_code == 200, done.text
     assert claim_call(line.world).status_code == 204  # the limit still runs
+    holds = [h for h in status(line.world)["start_holds"] if h["until"] is not None]
+    assert holds and abs((_parse(holds[0]["until"]) - _parse(reset)).total_seconds()) < 5
     deadline = time.monotonic() + WAIT_SECONDS
     resumed = None
     while time.monotonic() < deadline:

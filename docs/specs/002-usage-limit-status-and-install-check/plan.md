@@ -38,7 +38,6 @@ tasks:
   covers: [AC-002.4, AC-002.5]
   parallel_safe: true
   depends_on: [t1]
-  done: true
 - id: t6
   title: Status schema 2 with auth mode, start holds, plan usage and the budget of api-key only
   files: [src/castline_control/status_view.py, tests/unit/test_status_view.py, tests/unit/test_owner_api.py]
