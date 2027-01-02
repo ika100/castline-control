@@ -124,7 +124,9 @@ def castline_settings(tmp_path: Path, app_pem: str) -> Settings:
         castline_github_app_id="4242",
         castline_github_app_private_key=app_pem,
         castline_worker_auth=WORKER_TOKEN,
-        claude_code_oauth_token="claude-token",  # noqa: S106
+        castline_claude_auth="api-key",
+        castline_daily_budget_usd="20",
+        anthropic_api_key="claude-api-key",  # noqa: S106
         castline_state_dir=tmp_path / "state",
     )
     (clone_path(settings, LINE) / ".git").mkdir(parents=True)
