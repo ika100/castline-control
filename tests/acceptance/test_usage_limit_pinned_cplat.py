@@ -88,7 +88,12 @@ def _outcome(claim: dict[str, Any], name: str, **over: Any) -> dict[str, Any]:
 
 
 def _post(line: Line, doc: dict[str, Any]):
-    headers = {**line.world.claim_headers("issue-12"), "Content-Type": "application/json"}
+    # the claim's own admission value: a later claim may be for another issue than #12
+    headers = {
+        "Authorization": line.world.claim_headers()["Authorization"],
+        "X-Castline-Admission-Value": doc["admission_value"],
+        "Content-Type": "application/json",
+    }
     return line.world.client.post(
         f"/v1/claims/{doc['claim_id']}/outcome", content=json.dumps(doc), headers=headers
     )
@@ -165,18 +170,32 @@ def test_the_next_claim_after_the_limit_resumes_the_unit_at_the_reported_head(li
     assert claim_call(line.world).status_code == 204  # the limit still runs
     holds = [h for h in status(line.world)["start_holds"] if h["until"] is not None]
     assert holds and abs((_parse(holds[0]["until"]) - _parse(reset)).total_seconds()) < 5
-    deadline = time.monotonic() + WAIT_SECONDS
-    resumed = None
-    while time.monotonic() < deadline:
-        r = claim_call(line.world)
-        if r.status_code == 200:
-            resumed = r.json()
-            break
-        time.sleep(POLL_SECONDS)
-    assert resumed is not None, "no claim was handed out after the reset"
+    resumed = _wait_for_claim(line)
     assert resumed["resume"] is True
     assert resumed["branch"] == claim["branch"]
     assert resumed["resume_commit"] == head
     assert resumed["item"] == claim["item"]
     assert [n for n in status(line.world)["needs"] if n["kind"] == "stuck"] == []
     assert LINE in resumed["repo"]
+    # not a lost attempt: a unit lost twice becomes a `stuck` need and is never handed out again
+    # (AC-001.5), so a second usage limit would end it if the first had counted as a loss
+    second_reset = _iso(datetime.now(UTC) + timedelta(seconds=6))
+    second = _post(line, _outcome(resumed, "usage-limit", head_commit=head, reset_at=second_reset))
+    assert second.status_code == 200, second.text
+    third = _wait_for_claim(line)
+    assert third["resume"] is True
+    assert third["branch"] == claim["branch"]
+    assert third["resume_commit"] == head
+    assert third["item"] == claim["item"]
+    assert [n for n in status(line.world)["needs"] if n["kind"] == "stuck"] == []
+
+
+def _wait_for_claim(line: Line) -> dict[str, Any]:
+    deadline = time.monotonic() + WAIT_SECONDS
+    while time.monotonic() < deadline:
+        r = claim_call(line.world)
+        if r.status_code == 200:
+            doc: dict[str, Any] = r.json()
+            return doc
+        time.sleep(POLL_SECONDS)
+    raise AssertionError("no claim was handed out after the reset")

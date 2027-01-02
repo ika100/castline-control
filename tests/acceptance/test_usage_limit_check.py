@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 import pytest
-from acceptance_support import LINE
+from acceptance_support import LINE, STORE, WORKER
 from usage_support import (
     PlanDispatcher,
     Strict,
@@ -155,6 +155,77 @@ def test_an_unreadable_dispatcher_status_fails_the_budget_policy_with_its_error(
     failing = _failing(world)
     assert "dispatch state unreadable" in failing["budget policy"]["fix"]
     assert len(failing["budget policy"]["fix"]) <= 200
+
+
+def _fix_is_one_short_line(row):
+    assert row["fix"]
+    assert len(row["fix"]) <= 200
+    assert "\n" not in row["fix"]
+
+
+def test_a_failing_github_app_key_fails_its_row_and_no_mode_row(world):  # AC-002.7
+    report_checks(world)
+    world.gh.app_ok = False
+    failing = _failing(world)
+    _fix_is_one_short_line(failing["github app key"])
+    # one failure never stops the others: the mode rows are still checked, and ok
+    rows = checks(world)
+    for name in ("claude auth mode", "budget policy", "claude credential (control)"):
+        assert rows[name]["status"] == "ok", name
+
+
+def test_a_missing_app_installation_on_the_line_repo_fails_only_that_row(world):  # AC-002.7
+    report_checks(world)
+    world.gh.installed = {STORE}
+    failing = _failing(world)
+    assert set(failing) == {f"app installed on {LINE}"}
+    _fix_is_one_short_line(failing[f"app installed on {LINE}"])
+    assert checks(world)["budget policy"]["status"] == "ok"
+
+
+def test_an_unset_run_store_fails_the_setting_row_and_names_the_variable(build_world):  # AC-002.7
+    world = sub_world(build_world, drop=("CPLAT_RUNS_REPO",))
+    report_checks(world)
+    failing = _failing(world)
+    assert "CPLAT_RUNS_REPO" in failing["run store setting"]["fix"]
+    _fix_is_one_short_line(failing["run store setting"])
+    rows = checks(world)
+    for name in ("github app key", f"app installed on {LINE}", "budget policy"):
+        assert rows[name]["status"] == "ok", name
+    assert "daily budget setting" not in rows
+
+
+def test_a_public_or_read_only_run_store_fails_its_access_rows(world):  # AC-002.7
+    report_checks(world)
+    world.gh.store_private = False
+    failing = _failing(world)
+    assert STORE in failing["run store private"]["fix"]
+    _fix_is_one_short_line(failing["run store private"])
+    world.gh.store_private = True
+    world.gh.install_contents = "read"
+    failing = _failing(world)
+    _fix_is_one_short_line(failing["run store writable"])
+    assert checks(world)["budget policy"]["status"] == "ok"
+
+
+def test_a_worker_reporting_a_failing_check_fails_that_row_with_its_fix(world):  # AC-002.7
+    body = {
+        "sdlc_foundry_version": "6.3.0",
+        "checks": [
+            {
+                "name": "allowlisted host",
+                "status": "fail",
+                "fix": "allow api.anthropic.com in the egress list",
+            }
+        ],
+        "claude_credential_expires_at": "2027-06-01T00:00:00Z",
+    }
+    r = world.client.post("/v1/workers/w1/checks", json=body, headers=WORKER)
+    assert r.status_code == 204, r.text
+    failing = _failing(world)
+    assert set(failing) == {"w1: allowlisted host"}
+    assert failing["w1: allowlisted host"]["fix"] == "allow api.anthropic.com in the egress list"
+    assert check_doc(world)["passed"] is False
 
 
 def test_ctl_check_lists_every_failure_in_one_run_and_exits_1(world, ctl):  # AC-002.7

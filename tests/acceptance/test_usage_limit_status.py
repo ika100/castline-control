@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 
 import pytest
-from acceptance_support import WORKER, claim_doc
+from acceptance_support import LINE, WORKER, claim_doc
 from usage_support import (
     FIRST_READING,
     PlanDispatcher,
@@ -169,6 +169,109 @@ def test_ctl_status_json_prints_the_schema_2_document(world, ctl):  # AC-002.1
     assert doc["schema"] == 2
     assert doc["auth_mode"] == "subscription"
     assert doc == status(world)
+
+
+def _report_expiry(world, worker_id, expires):
+    body = {
+        "sdlc_foundry_version": "6.3.0",
+        "checks": [],
+        "claude_credential_expires_at": expires,
+    }
+    r = world.client.post(f"/v1/workers/{worker_id}/checks", json=body, headers=WORKER)
+    assert r.status_code == 204, r.text
+
+
+@pytest.mark.parametrize(("building", "expected"), [(False, "paused, drained"), (True, "paused")])
+def test_status_line_state_tells_paused_from_paused_and_drained(
+    world, building, expected
+):  # AC-002.1
+    if building:
+        world.dispatcher.build(12)
+    world.dispatcher.paused = {"since": "2026-12-24T11:00:00Z"}
+    doc = status(world)
+    assert doc["schema"] == 2
+    assert doc["line_state"] == expected
+
+
+def test_status_lists_a_building_slot_with_its_unit_and_since(world):  # AC-002.1
+    world.dispatcher.next_claims = [claim_doc(12)]
+    r = world.client.post(
+        "/v1/slots/claim", json={"worker_id": "castline-worker-1"}, headers=WORKER
+    )
+    assert r.status_code == 200
+    doc = status(world)
+    assert doc["auth_mode"] == "subscription"
+    building = [s for s in doc["slots"] if s["state"] == "building"]
+    assert len(building) == 1
+    assert building[0]["item_id"] == f"{LINE}#12"
+    assert building[0]["since"] == "2026-12-24T10:00:00Z"
+    idle = [s for s in doc["slots"] if s["state"] == "idle"]
+    assert [s["since"] for s in idle] == [None]
+
+
+def test_status_lists_credentials_expiring_within_14_days_or_unknown(world):  # AC-002.1
+    _report_expiry(world, "w-soon", "2026-12-29T00:00:00Z")
+    _report_expiry(world, "w-late", "2027-03-01T00:00:00Z")
+    _report_expiry(world, "w-unknown", None)
+    doc = status(world)
+    assert doc["auth_mode"] == "subscription"
+    creds = {c["name"]: c for c in doc["credentials"]}
+    assert creds["claude credential (w-soon)"] == {
+        "name": "claude credential (w-soon)",
+        "expires_at": "2026-12-29T00:00:00Z",
+        "expiry_unknown": False,
+    }
+    assert creds["claude credential (w-unknown)"]["expiry_unknown"] is True
+    assert creds["claude credential (w-unknown)"]["expires_at"] is None
+    assert creds["claude credential (control)"]["expiry_unknown"] is True
+    assert "claude credential (w-late)" not in creds
+
+
+def test_ctl_status_text_prints_slots_needs_and_credentials(world, ctl):  # AC-002.1
+    world.dispatcher.build(12, slot=2)
+    world.dispatcher.need("escalation", "spec is ambiguous", 14)
+    _report_expiry(world, "w-soon", "2026-12-29T00:00:00Z")
+    code, out = ctl("status")
+    assert code == 0
+    lines = out.splitlines()
+    assert lines[:3] == ["line: running", "claude auth: subscription", "slot 1: idle"]
+    assert lines[3].startswith(
+        f"slot 2: building {LINE}#12 since 2026-12-24T10:00:00Z (lease until 14:00:00Z"
+    )
+    assert "needs:" in lines
+    assert any(
+        ln.strip().startswith(f"escalation {LINE}#14: spec is ambiguous")
+        and f"castline answer {LINE}#14 <text>" in ln
+        for ln in lines
+    )
+    assert "credentials:" in lines
+    assert any("claude credential (control): expiry unknown" in ln for ln in lines)
+    assert any("claude credential (w-soon): expires 2026-12-29T00:00:00Z" in ln for ln in lines)
+
+
+@pytest.mark.parametrize(("building", "expected"), [(False, "paused, drained"), (True, "paused")])
+def test_ctl_status_text_prints_the_line_state_and_the_paused_hold(
+    world, ctl, building, expected
+):  # AC-002.1
+    if building:
+        world.dispatcher.build(12)
+    world.dispatcher.paused = {"since": "2026-12-24T11:00:00Z"}
+    code, out = ctl("status")
+    assert code == 0
+    lines = out.splitlines()
+    assert lines[0] == f"line: {expected}"
+    assert lines[1] == "claude auth: subscription"
+    assert "holds:" in lines
+    assert "  paused" in lines
+
+
+def test_ctl_status_without_needs_or_holds_says_none(world, ctl):  # AC-002.1
+    code, out = ctl("status")
+    assert code == 0
+    lines = out.splitlines()
+    assert lines[1] == "claude auth: subscription"
+    assert "needs: none" in lines
+    assert "holds: none" in lines
 
 
 # ----- AC-002.2

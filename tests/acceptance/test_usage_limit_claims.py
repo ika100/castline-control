@@ -211,6 +211,32 @@ def test_the_owners_status_follows_a_corrected_policy_at_once(build_world):  # A
     assert holds(world) == {}
 
 
+def test_a_corrected_policy_counts_for_the_claims_after_the_gate_reuse_of_60_seconds(
+    build_world,
+):  # AC-002.6
+    try:
+        from castline_control.budget_policy import PolicyGate
+    except ImportError as exc:
+        raise AssertionError(f"control has no PolicyGate: {exc}") from exc
+    world = sub_world(build_world, PlanDispatcher.cost_mode(None))
+    now = [1000.0]
+    world.app.state.policy_gate = PolicyGate(
+        world.dispatcher._status, world.settings, monotonic=lambda: now[0]
+    )
+    r = claim_call(world)
+    assert r.status_code == 204
+    assert r.headers["X-Castline-Reason"] == POLICY_REASON
+    assert world.dispatcher.calls_of("dispatch claim") == []
+    world.dispatcher.plan = plan_doc()  # the owner corrected .platform/dispatch.yml on main
+    world.dispatcher.next_claims = [claim_doc(12)]
+    now[0] += (
+        61.0  # the gate's reuse of one status has ended: a later claim reads the policy afresh
+    )
+    again = claim_call(world)
+    assert again.status_code == 200, (again.status_code, again.headers.get("X-Castline-Reason"))
+    assert len(world.dispatcher.calls_of("dispatch claim")) == 1
+
+
 @pytest.mark.parametrize("mode", ["sub", "api"])
 def test_an_agreeing_policy_hands_out_the_claim_unchanged(build_world, mode):  # AC-002.6
     if mode == "sub":
