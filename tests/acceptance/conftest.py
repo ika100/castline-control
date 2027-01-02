@@ -84,7 +84,11 @@ class World:
 @pytest.fixture
 def build_world(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, pem: str) -> Callable[..., World]:
     def build(
-        env: dict[str, str] | None = None, drop: tuple[str, ...] = (), gh: FakeGitHub | None = None
+        env: dict[str, str] | None = None,
+        drop: tuple[str, ...] = (),
+        gh: FakeGitHub | None = None,
+        runner: Any | None = None,
+        clock: Callable[[], Any] | None = None,
     ) -> World:
         values = {
             "CASTLINE_REPOS": LINE,
@@ -108,10 +112,10 @@ def build_world(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, pem: str) -> Ca
         from castline_control.settings import Settings
 
         settings = Settings()
-        dispatcher = FakeDispatcher()
+        dispatcher = runner if runner is not None else FakeDispatcher()
         fake_gh = gh or FakeGitHub()
         http = fake_gh.client()
-        clock = lambda: NOW  # noqa: E731
+        clock = clock or (lambda: NOW)
         app = create_app(settings, runner=dispatcher, http=http, clock=clock, background=False)
         return World(
             app=app,
