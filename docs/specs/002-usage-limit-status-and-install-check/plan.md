@@ -19,12 +19,14 @@ tasks:
   covers: [AC-002.7, AC-002.8]
   parallel_safe: true
   depends_on: []
+  done: true
 - id: t3
   title: castline-ctl status text with auth mode, holds and the usage line of the mode
   files: [src/castline_control/ctl.py, tests/unit/test_ctl.py]
   covers: [AC-002.1, AC-002.2]
   parallel_safe: true
   depends_on: []
+  done: true
 - id: t4
   title: Budget policy agreement and the claim gate
   files: [src/castline_control/budget_policy.py, src/castline_control/api/worker.py, src/castline_control/main.py, tests/unit/test_budget_policy.py,
