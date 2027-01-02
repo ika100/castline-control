@@ -2,54 +2,66 @@
 spec_id: 002-usage-limit-status-and-install-check
 shape: service-python
 spec_hash: c4bb0e708388
-summary: Auth mode without default, budget policy agreement before each claim, status schema 2 with start holds and plan usage, mode-aware install check, image pinned to sdlc-foundry v6.3.0 with tests against its real cplat
+summary: Auth mode without default, budget policy agreement before each claim, status schema 2 with start holds and plan usage,
+  mode-aware install check, image pinned to sdlc-foundry v6.3.0 with tests against its real cplat
 tasks:
-  - id: t1
-    title: Add pyyaml and ruamel.yaml as dev dependencies for the pinned cplat in tests
-    files: [pyproject.toml, uv.lock]
-    covers: []
-    parallel_safe: true
-    depends_on: []
-  - id: t2
-    title: Auth mode without default, daily budget read, readiness and the mode's credential for cplat
-    files: [src/castline_control/settings.py, src/castline_control/cplat.py, tests/conftest.py, tests/unit/test_settings.py, tests/unit/test_cplat.py, docs/env-vars.md]
-    covers: [AC-002.7, AC-002.8]
-    parallel_safe: true
-    depends_on: []
-  - id: t3
-    title: castline-ctl status text with auth mode, holds and the usage line of the mode
-    files: [src/castline_control/ctl.py, tests/unit/test_ctl.py]
-    covers: [AC-002.1, AC-002.2]
-    parallel_safe: true
-    depends_on: []
-  - id: t4
-    title: Budget policy agreement and the claim gate
-    files: [src/castline_control/budget_policy.py, src/castline_control/api/worker.py, src/castline_control/main.py, tests/unit/test_budget_policy.py, tests/unit/test_worker_api.py]
-    covers: [AC-002.3, AC-002.5, AC-002.6, AC-002.8]
-    parallel_safe: true
-    depends_on: [t2]
-  - id: t5
-    title: Pin sdlc-foundry v6.3.0 and run the pinned cplat in tests
-    files: [Dockerfile, scripts/pinned_cplat.py, tests/conftest.py, tests/unit/test_pinned_cplat.py, docs/project-notes.md]
-    covers: [AC-002.4, AC-002.5]
-    parallel_safe: true
-    depends_on: [t1]
-  - id: t6
-    title: Status schema 2 with auth mode, start holds, plan usage and the budget of api-key only
-    files: [src/castline_control/status_view.py, tests/unit/test_status_view.py, tests/unit/test_owner_api.py]
-    covers: [AC-002.1, AC-002.2, AC-002.3, AC-002.4, AC-002.5, AC-002.6]
-    parallel_safe: true
-    depends_on: [t2, t4]
-  - id: t7
-    title: Install check rows that follow the auth mode, with the budget policy row
-    files: [src/castline_control/install_check.py, tests/unit/test_install_check.py]
-    covers: [AC-002.7]
-    parallel_safe: true
-    depends_on: [t2, t4]
-human_steps:
-  - Before this image is promoted, make sure castline-gitops' system.yaml sets CASTLINE_CLAUDE_AUTH (subscription or api-key) on castline-control in every environment, and CASTLINE_DAILY_BUDGET_USD on an api-key install; from this release there is no default and control stays not ready without it.
-  - Right after the image reaches an environment, change budget in the line repo's .platform/dispatch.yml to the install's mode (spec A3); castline check names the exact keys. Do it one environment at a time.
-  - Pin castline-worker to the same sdlc-foundry release (v6.3.0) in its own repo.
+- id: t1
+  title: Add pyyaml and ruamel.yaml as dev dependencies for the pinned cplat in tests
+  files: [pyproject.toml, uv.lock]
+  covers: []
+  parallel_safe: true
+  depends_on: []
+  done: true
+- id: t2
+  title: Auth mode without default, daily budget read, readiness and the mode's credential for cplat
+  files: [src/castline_control/settings.py, src/castline_control/cplat.py, tests/conftest.py, tests/unit/test_settings.py,
+    tests/unit/test_cplat.py, docs/env-vars.md]
+  covers: [AC-002.7, AC-002.8]
+  parallel_safe: true
+  depends_on: []
+- id: t3
+  title: castline-ctl status text with auth mode, holds and the usage line of the mode
+  files: [src/castline_control/ctl.py, tests/unit/test_ctl.py]
+  covers: [AC-002.1, AC-002.2]
+  parallel_safe: true
+  depends_on: []
+- id: t4
+  title: Budget policy agreement and the claim gate
+  files: [src/castline_control/budget_policy.py, src/castline_control/api/worker.py, src/castline_control/main.py, tests/unit/test_budget_policy.py,
+    tests/unit/test_worker_api.py]
+  covers: [AC-002.3, AC-002.5, AC-002.6, AC-002.8]
+  parallel_safe: true
+  depends_on: [t2]
+- id: t5
+  title: Pin sdlc-foundry v6.3.0 and run the pinned cplat in tests
+  files: [Dockerfile, scripts/pinned_cplat.py, tests/conftest.py, tests/unit/test_pinned_cplat.py, docs/project-notes.md]
+  covers: [AC-002.4, AC-002.5]
+  parallel_safe: true
+  depends_on: [t1]
+- id: t6
+  title: Status schema 2 with auth mode, start holds, plan usage and the budget of api-key only
+  files: [src/castline_control/status_view.py, tests/unit/test_status_view.py, tests/unit/test_owner_api.py]
+  covers: [AC-002.1, AC-002.2, AC-002.3, AC-002.4, AC-002.5, AC-002.6]
+  parallel_safe: true
+  depends_on: [t2, t4]
+- id: t7
+  title: Install check rows that follow the auth mode, with the budget policy row
+  files: [src/castline_control/install_check.py, tests/unit/test_install_check.py]
+  covers: [AC-002.7]
+  parallel_safe: true
+  depends_on: [t2, t4]
+- id: deps
+  title: 'Add the missing dependencies: fixture pinned_cplat'
+  files: [devbox.json, devbox.lock, pyproject.toml, uv.lock]
+  covers: []
+  parallel_safe: false
+  depends_on: []
+  added_by: red-check
+human_steps: ['Before this image is promoted, make sure castline-gitops'' system.yaml sets CASTLINE_CLAUDE_AUTH (subscription
+    or api-key) on castline-control in every environment, and CASTLINE_DAILY_BUDGET_USD on an api-key install; from this release
+    there is no default and control stays not ready without it.', 'Right after the image reaches an environment, change budget
+    in the line repo''s .platform/dispatch.yml to the install''s mode (spec A3); castline check names the exact keys. Do it
+    one environment at a time.', Pin castline-worker to the same sdlc-foundry release (v6.3.0) in its own repo.]
 ---
 
 # Plan — 002 Usage limit, status and install check follow the Claude auth mode
@@ -213,3 +225,9 @@ the design's row order, and passes on a subscription without a daily budget.
 
 **Done when:** the unit tests pass and the AC-002.7 acceptance tests (every failing check in one run, exit 1; "all
 checks passed" and exit 0 on a subscription without a daily budget) pass.
+
+## deps — Add the missing dependencies
+
+The red check found these missing; add each to the dependency files only.
+
+- fixture pinned_cplat (tests: tests/acceptance/test_usage_limit_pinned_cplat.py::test_a_newer_reading_replaces_the_older_one, tests/acceptance/test_usage_limit_pinned_cplat.py::test_a_usage_limit_outcome_holds_every_hand_off_until_its_reset[3600], tests/acceptance/test_usage_limit_pinned_cplat.py::test_a_usage_limit_outcome_holds_every_hand_off_until_its_reset[None], tests/acceptance/test_usage_limit_pinned_cplat.py::test_the_next_claim_after_the_limit_resumes_the_unit_at_the_reported_head, tests/acceptance/test_usage_limit_pinned_cplat.py::test_the_readings_of_an_outcome_reach_the_dispatcher_as_the_newest_reading)
