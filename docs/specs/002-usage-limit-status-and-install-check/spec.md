@@ -300,4 +300,6 @@ As the owner of an install on a Claude subscription, I want the line to follow m
 
 - 2027-01-02 created from the system plan, with its criteria (spec 147)
 - 2027-01-02 approved
+- 2027-01-02 draft: amend: AC-002.5 passes the dispatcher's reason through as printed
+- 2027-01-02 approved
 - 2027-01-02 building
