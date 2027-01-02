@@ -293,7 +293,7 @@ slot 2: building owner/repo#12 since 2026-12-24T10:00:00Z (lease until 13:00:00Z
 needs:
   escalation owner/repo#14: <reason> (since 2026-12-24T09:00:00Z; answer: castline answer owner/repo#14 <text>)
   budget: <reason> (since …)
-budget: $3.20 of $20.00 today, resets 2026-12-25T00:00:00Z[, usage unknown][, reached]
+budget: $3.20 of $20.00 today, resets 2026-12-25T00:00:00Z[, the cost of some work was not reported][, reached]
 credentials:
   claude credential (castline-worker-1): expires 2027-01-02T00:00:00Z
   claude credential (control): expiry unknown
