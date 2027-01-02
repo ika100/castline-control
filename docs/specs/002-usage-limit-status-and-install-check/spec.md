@@ -1,7 +1,7 @@
 ---
 spec_id: 002-usage-limit-status-and-install-check
 title: Usage limit, status and install check follow the Claude auth mode
-status: approved
+status: done
 priority: P1
 shape: service-python
 parent: ika100/castline-gitops:001-m1-one-owner-s-server
@@ -302,3 +302,7 @@ As the owner of an install on a Claude subscription, I want the line to follow m
 - 2027-01-02 approved
 - 2027-01-02 draft: amend: AC-002.5 passes the dispatcher's reason through as printed
 - 2027-01-02 approved
+- 2027-01-02 building
+- 2027-01-02 done
+- 2027-01-02 correction C1 approved by the user: tests/acceptance/test_owner_calls.py (sha256 679561a01ac34338216e0c5afed66439e0e2d333b09d623a5f1d2c8dab99c221)
+- 2027-01-02 correction C2 approved by the user: tests/acceptance/test_usage_limit_check.py (sha256 fd5bf0add71c579dbe8f0bfe5c1af7b824fb06a0d6c1669353cebc810948e190)

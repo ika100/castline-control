@@ -24,7 +24,8 @@ Configuration is read exclusively from environment variables. Defaults below are
 | Variable | Default | Description |
 |---|---|---|
 | `CASTLINE_REPOS` | _(required)_ | Comma-separated `owner/name` line repos. M1 serves the first and logs a warning for the rest. |
-| `CASTLINE_DAILY_BUDGET_USD` | _(unset)_ | Daily budget set by the system; not read by control (the dispatcher owns budget state, AC-001.7). |
+| `CASTLINE_CLAUDE_AUTH` | _(required, no default)_ | Claude auth mode of the install: `subscription` or `api-key` (trimmed, case-insensitive). Unset or anything else: control starts, answers, but is not ready and `castline-ctl check` names it. |
+| `CASTLINE_DAILY_BUDGET_USD` | _(unset)_ | Daily budget of an api-key install, set by the system. Control reads it only to compare it with the line repo's policy; it keeps no budget state (AC-001.7) and it is not a readiness key. |
 | `CASTLINE_NOTIFY` | _(unset)_ | `github` or `slack`. At startup control writes `sdlc-foundry/notify.yaml` under `XDG_CONFIG_HOME` from it (GitHub notification issues; `slack` adds Slack). Unset: no file. |
 | `SLACK_WEBHOOK_URL` | _(unset)_ | Only with `CASTLINE_NOTIFY=slack`; passed to `cplat` as `CPLAT_SLACK_WEBHOOK_CASTLINE`, never written to the file. |
 | `CASTLINE_SYSTEM_REPO` | _(required)_ | System repo whose admins are the owners. Control's own token covers it only where the GitHub App is installed on it; a line repo whose `.platform-app.yml` names a system repo needs that. |
@@ -32,7 +33,8 @@ Configuration is read exclusively from environment variables. Defaults below are
 | `CASTLINE_GITHUB_APP_ID` | _(required)_ | GitHub App id. |
 | `CASTLINE_GITHUB_APP_PRIVATE_KEY` | _(required)_ | GitHub App private key (PEM). |
 | `CASTLINE_WORKER_AUTH` | _(required)_ | Shared bearer token for workers. |
-| `CLAUDE_CODE_OAUTH_TOKEN` | _(required)_ | Claude Code token, passed to `cplat`. |
+| `CLAUDE_CODE_OAUTH_TOKEN` | _(required with `subscription`)_ | Claude Code token, passed to `cplat` in that mode only. |
+| `ANTHROPIC_API_KEY` | _(required with `api-key`)_ | Anthropic API key, passed to `cplat` in that mode only. |
 | `CASTLINE_CLAUDE_EXPIRES_AT` | _(unset)_ | Expiry of the Claude token, RFC 3339. |
 | `CASTLINE_STATE_DIR` | `/var/lib/castline` | Writable emptyDir root with `xdg-state/`, `clones/`, `workers/`, `outcomes/`; rebuilt from GitHub and the run store after a restart. |
 | `CASTLINE_TICK_SECONDS` | `60` | Seconds between dispatcher ticks. |

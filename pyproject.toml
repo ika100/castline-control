@@ -36,6 +36,8 @@ dev = [
     "ruff>=0.7",
     "mypy>=1.13",
     "pip-audit>=2.7",
+    "pyyaml>=6.0",
+    "ruamel.yaml>=0.18",
 ]
 
 [build-system]

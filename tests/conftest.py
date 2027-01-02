@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -18,6 +19,7 @@ from castline_control import keys as keys_module
 from castline_control.cplat import clone_path
 from castline_control.main import create_app
 from castline_control.settings import Settings
+from scripts import pinned_cplat as pinned
 
 LINE = "o/line"
 SYSTEM = "o/system"
@@ -99,6 +101,20 @@ def app_pem() -> str:
 
 
 @pytest.fixture()
+def pinned_cplat(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> pinned.PinnedCplat:
+    """The real `cplat` of the Dockerfile's sdlc-foundry release, first on PATH (ADR-002)."""
+    try:
+        found = pinned.ensure(Path(__file__).resolve().parents[1])
+    except RuntimeError as error:
+        pytest.fail(str(error))  # never a skip: a gate that checked nothing must fail
+    monkeypatch.setenv("PATH", f"{found.bin_dir}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("CPLAT_PLATFORM", str(found.platform))
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    return found
+
+
+@pytest.fixture()
 def castline_settings(tmp_path: Path, app_pem: str) -> Settings:
     """A fully configured Settings whose state directory holds the line clone."""
     settings = Settings(
@@ -108,7 +124,9 @@ def castline_settings(tmp_path: Path, app_pem: str) -> Settings:
         castline_github_app_id="4242",
         castline_github_app_private_key=app_pem,
         castline_worker_auth=WORKER_TOKEN,
-        claude_code_oauth_token="claude-token",  # noqa: S106
+        castline_claude_auth="api-key",
+        castline_daily_budget_usd="20",
+        anthropic_api_key="claude-api-key",  # noqa: S106
         castline_state_dir=tmp_path / "state",
     )
     (clone_path(settings, LINE) / ".git").mkdir(parents=True)

@@ -10,8 +10,19 @@ from urllib.parse import quote
 import pytest
 import yaml
 from acceptance_support import LINE, NON_ADMIN, OWNER, STORE, SYSTEM, WORKER, claim_doc
+from usage_support import api_world
 
 ISSUE_14 = quote(f"{LINE}#14", safe="")
+
+
+@pytest.fixture
+def world(request, build_world):
+    """The default world; a test asks for an API-key install with `indirect` parameter "api"."""
+    if getattr(request, "param", None) == "api":
+        world = api_world(build_world)
+        world.dispatcher.limit_usd = 20.0
+        return world
+    return build_world()
 
 
 def _status(world):
@@ -37,7 +48,7 @@ def _report_checks(world, worker_id="w1", checks=None, expires="2026-12-29T00:00
 
 def test_status_idle_line_shows_two_idle_slots_and_budget(world):  # AC-001.6
     doc = _status(world)
-    assert doc["schema"] == 1
+    assert doc["schema"] == 2
     assert doc["line_state"] == "running"
     assert [s["state"] for s in doc["slots"]] == ["idle", "idle"]
     assert all(
@@ -144,6 +155,7 @@ def test_ctl_status_json_prints_the_document(world, ctl):  # AC-001.6
     assert json.loads(out) == _status(world)
 
 
+@pytest.mark.parametrize("world", ["api"], indirect=True)
 def test_ctl_status_text(world, ctl):  # AC-001.6
     world.dispatcher.build(12, slot=2)
     world.dispatcher.need("escalation", "spec is ambiguous", 14)
@@ -151,8 +163,9 @@ def test_ctl_status_text(world, ctl):  # AC-001.6
     assert code == 0
     lines = out.splitlines()
     assert lines[0] == "line: running"
-    assert lines[1] == "slot 1: idle"
-    assert lines[2].startswith(
+    assert lines[1].startswith("claude auth:")
+    assert lines[2] == "slot 1: idle"
+    assert lines[3].startswith(
         f"slot 2: building {LINE}#12 since 2026-12-24T10:00:00Z (lease until 14:00:00Z"
     )
     assert "needs:" in lines
@@ -228,7 +241,11 @@ def test_budget_reached_hands_out_no_claim_and_control_never_stops_units(world):
     # control stops nothing: it never pauses, never kills a unit
     assert not {"dispatch pause", "dispatch resume"} & set(world.dispatcher.verbs())
     # the budget setting is the dispatcher's (.platform/dispatch.yml), control holds none
-    assert not [f for f in type(world.settings).model_fields if "budget" in f.lower()]
+    # control reads the daily budget only to compare it with the line repo's policy and keeps
+    # no budget state
+    assert {f for f in type(world.settings).model_fields if "budget" in f.lower()} <= {
+        "castline_daily_budget_usd"
+    }
     assert not [p for p in world.state_dir.rglob("*") if "budget" in p.name.lower()]
     # raising it elsewhere changes the derived view at once: control keeps no copy
     world.dispatcher.limit_usd = 50.0
@@ -594,7 +611,7 @@ def test_check_passes_when_everything_is_in_place(world):  # AC-001.11
 
 
 def test_check_lists_every_failing_piece_in_one_run_with_fixes(build_world):  # AC-001.11
-    world = build_world(drop=("CLAUDE_CODE_OAUTH_TOKEN",))
+    world = build_world(drop=("ANTHROPIC_API_KEY", "CASTLINE_DAILY_BUDGET_USD"))
     world.gh.app_ok = False
     world.gh.installed = set()
     world.gh.store_private = False

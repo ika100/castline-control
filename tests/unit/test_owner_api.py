@@ -104,7 +104,9 @@ def env(tmp_path: Path) -> tuple[TestClient, FakeCplat, FakeGitHubApp, FastAPI]:
     install_handlers(app)
     cplat = FakeCplat(tmp_path / "clone")
     gh = FakeGitHubApp()
-    app.state.settings = Settings(castline_repos=LINE, castline_system_repo="o/sys")
+    app.state.settings = Settings(
+        castline_repos=LINE, castline_system_repo="o/sys", castline_claude_auth="api-key"
+    )
     app.state.cplat = cplat
     app.state.github = gh
     app.state.keys = KEYS
@@ -161,7 +163,7 @@ def test_status_document(env: Any) -> None:
         }
     ]
     doc = client.get("/v1/status", headers=AUTH).json()
-    assert doc["schema"] == 1
+    assert doc["schema"] == 2
     assert doc["slots"][0]["worker_id"] == "w1"
     assert doc["slots"][0]["item_id"] == f"{LINE}#3"
     assert doc["needs"][0]["kind"] == "hold"

@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import os
 import sys
+from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import quote
 
@@ -48,17 +49,78 @@ def _need_line(need: dict[str, Any]) -> str:
     return f"  {label}: {need.get('reason')} ({since})"
 
 
-def render_status(doc: dict[str, Any]) -> str:
-    lines = [f"line: {doc.get('line_state')}"]
-    for number, slot in enumerate(doc.get("slots", []), start=1):
-        lines.append(_slot_line(number, slot))
-    needs = doc.get("needs") or []
-    if needs:
-        lines.append("needs:")
-        lines.extend(_need_line(n) for n in needs)
-    else:
-        lines.append("needs: none")
-    budget = doc.get("budget", {})
+_DAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+
+
+def _utc(value: object) -> datetime | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        moment = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return moment.astimezone(UTC) if moment.tzinfo else moment.replace(tzinfo=UTC)
+
+
+def _clock(value: object) -> str | None:
+    moment = _utc(value)
+    return f"{moment:%H:%M} UTC" if moment else None
+
+
+def _day_clock(value: object) -> str | None:
+    moment = _utc(value)
+    return f"{_DAYS[moment.weekday()]} {moment:%H:%M} UTC" if moment else None
+
+
+def _percent(value: object) -> str:
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return "?"
+    return f"{value:g}"
+
+
+def _hold_line(hold: dict[str, Any]) -> str:
+    until = _day_clock(hold.get("until"))
+    return f"  {hold.get('reason')}" + (f" (until {until})" if until else "")
+
+
+def _age_part(usage: dict[str, Any]) -> str:
+    source = usage.get("source")
+    age = usage.get("age_minutes")
+    known = isinstance(age, int) and not isinstance(age, bool)
+    if source == "unknown":
+        return "no reading yet"
+    if source == "estimate":
+        return f"estimate from a reading {age} min old" if known else "estimate"
+    if source == "usage-limit message":
+        return f"usage-limit message {age} min old" if known else "usage-limit message"
+    return f"reading {age} min old" if known else "reading"
+
+
+def _plan_usage_line(usage: dict[str, Any]) -> str:
+    five = usage.get("five_hour") or {}
+    week = usage.get("week") or {}
+    five_parts = []
+    if five.get("stop_percent") is not None:
+        five_parts.append(f"stop {_percent(five.get('stop_percent'))} %")
+    if (reset := _clock(five.get("resets_at"))) is not None:
+        five_parts.append(f"resets {reset}")
+    week_parts = []
+    if week.get("pace_percent") is not None:
+        week_parts.append(f"pace {_percent(week.get('pace_percent'))} %")
+    if week.get("target_percent") is not None:
+        week_parts.append(f"target {_percent(week.get('target_percent'))} %")
+    if (reset := _day_clock(week.get("resets_at"))) is not None:
+        week_parts.append(f"resets {reset}")
+    five_text = f"5h {_percent(five.get('used_percent'))} %"
+    if five_parts:
+        five_text += f" ({', '.join(five_parts)})"
+    week_text = f"week {_percent(week.get('used_percent'))} %"
+    if week_parts:
+        week_text += f" ({', '.join(week_parts)})"
+    return f"plan usage: {five_text}, {week_text}, {_age_part(usage)}"
+
+
+def _budget_line(budget: dict[str, Any]) -> str:
     text = (
         f"budget: ${float(budget.get('used_usd', 0)):.2f} of "
         f"${float(budget.get('daily_usd', 0)):.2f} today, resets {budget.get('resets_at')}"
@@ -67,7 +129,40 @@ def render_status(doc: dict[str, Any]) -> str:
         text += ", the cost of some work was not reported"
     if budget.get("reached"):
         text += ", reached"
-    lines.append(text)
+    return text
+
+
+def _usage_lines(doc: dict[str, Any], mode: object) -> list[str]:
+    if mode == "api-key":
+        budget = doc.get("budget")
+        return [_budget_line(budget)] if isinstance(budget, dict) else []
+    if mode == "subscription":
+        usage = doc.get("plan_usage")
+        if isinstance(usage, dict):
+            return [_plan_usage_line(usage)]
+        return ["plan usage: not available (the line repo's budget is not mode plan)"]
+    return []
+
+
+def render_status(doc: dict[str, Any]) -> str:
+    lines = [f"line: {doc.get('line_state')}"]
+    mode = doc.get("auth_mode")
+    lines.append(f"claude auth: {mode}" if mode else "claude auth: not set (run castline check)")
+    for number, slot in enumerate(doc.get("slots", []), start=1):
+        lines.append(_slot_line(number, slot))
+    needs = doc.get("needs") or []
+    if needs:
+        lines.append("needs:")
+        lines.extend(_need_line(n) for n in needs)
+    else:
+        lines.append("needs: none")
+    holds = doc.get("start_holds") or []
+    if holds:
+        lines.append("holds:")
+        lines.extend(_hold_line(h) for h in holds)
+    else:
+        lines.append("holds: none")
+    lines.extend(_usage_lines(doc, mode))
     credentials = doc.get("credentials") or []
     if credentials:
         lines.append("credentials:")

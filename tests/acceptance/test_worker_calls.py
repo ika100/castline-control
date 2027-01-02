@@ -66,7 +66,8 @@ def test_claim_200_returns_claim_document_unchanged(world):  # AC-001.3
 
     def spy(*args, **kwargs):
         result = original(*args, **kwargs)
-        printed.append(result)
+        if "claim" in [str(a) for a in args[0]]:  # the claim command, not the gate's status call
+            printed.append(result)
         return result
 
     world.dispatcher.run = spy
