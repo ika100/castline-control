@@ -85,13 +85,14 @@ class FakeGH:
 
 class FakeCplat:
     def __init__(self) -> None:
-        self.limit: float | None = 20.0
+        self.limit: float | None = None
+        self.plan: dict[str, Any] | None = {"mode": "plan"}
         self.error: str | None = None
 
     def status(self) -> dict[str, Any]:
         if self.error:
             raise CplatError(self.error)
-        return {"cost": {"limit_usd": self.limit}}
+        return {"plan": self.plan, "cost": {"limit_usd": self.limit}}
 
 
 def settings(**over: Any) -> Settings:
@@ -99,6 +100,7 @@ def settings(**over: Any) -> Settings:
         "castline_repos": LINE,
         "cplat_runs_repo": STORE,
         "claude_code_oauth_token": "t",
+        "castline_claude_auth": "subscription",
     }
     values.update(over)
     return Settings(**values)
@@ -136,6 +138,7 @@ def test_all_ok_in_the_design_order(gh: FakeGH, cp: FakeCplat, reports: WorkerRe
     report(reports, checks=[{"name": "allowlisted host", "status": "ok", "fix": None}])
     checks = run(settings(), gh, cp, reports)
     assert [c.name for c in checks] == [
+        "claude auth mode",
         "github app key",
         f"app installed on {LINE}",
         f"app installed on {STORE}",
@@ -144,7 +147,7 @@ def test_all_ok_in_the_design_order(gh: FakeGH, cp: FakeCplat, reports: WorkerRe
         "run store writable",
         "branch protection on main",
         "secret scanning and push protection",
-        "daily budget setting",
+        "budget policy",
         "claude credential (control)",
         "w1: allowlisted host",
         "worker reports",
@@ -160,7 +163,7 @@ def test_every_failure_is_listed_with_a_fix_in_one_run(
     gh.private = False
     gh.protected = False
     gh.scanning = "disabled"
-    cp.limit = None
+    cp.plan = None
     checks = by_name(run(settings(claude_code_oauth_token=None), gh, cp, reports))
     failing = {n for n, c in checks.items() if c.status == "fail"}
     assert failing == {
@@ -171,7 +174,7 @@ def test_every_failure_is_listed_with_a_fix_in_one_run(
         "run store writable",
         "branch protection on main",
         "secret scanning and push protection",
-        "daily budget setting",
+        "budget policy",
         "claude credential (control)",
         "worker reports",
     }
@@ -223,7 +226,7 @@ def test_budget_failure_uses_the_cplat_error(
     gh: FakeGH, cp: FakeCplat, reports: WorkerReports
 ) -> None:
     cp.error = "dispatch state unreadable\nmore"
-    check = by_name(run(settings(), gh, cp, reports))["daily budget setting"]
+    check = by_name(run(settings(), gh, cp, reports))["budget policy"]
     assert (check.status, check.fix) == ("fail", "dispatch state unreadable")
 
 
@@ -289,18 +292,81 @@ def test_router_returns_passed_and_checks(
     assert client.get("/v1/check").json()["passed"] is True
 
 
-def test_claude_credential_row_passes_with_either_credential(
+def test_claude_credential_row_follows_the_mode(
     gh: FakeGH, cp: FakeCplat, reports: WorkerReports
 ) -> None:
     def row(**over: Any) -> Check:
         return by_name(run(settings(**over), gh, cp, reports))["claude credential (control)"]
 
     assert row().status == "ok"
-    assert row(claude_code_oauth_token=None, anthropic_api_key="k").status == "ok"
-    bad = row(claude_code_oauth_token=None)
-    assert bad.status == "fail"
-    assert "CLAUDE_CODE_OAUTH_TOKEN" in bad.fix
-    assert "ANTHROPIC_API_KEY" in bad.fix
+    bad = row(claude_code_oauth_token=None, anthropic_api_key="k")
+    assert bad.fix == "set CLAUDE_CODE_OAUTH_TOKEN (from claude setup-token)"
+    api = row(castline_claude_auth="api-key", claude_code_oauth_token=None, anthropic_api_key="k")
+    assert api.status == "ok"
+    assert row(castline_claude_auth="api-key").fix == "set ANTHROPIC_API_KEY"
+
+
+def test_a_subscription_without_a_budget_passes(
+    gh: FakeGH, cp: FakeCplat, reports: WorkerReports
+) -> None:
+    report(reports)
+    checks = run(settings(), gh, cp, reports)
+    assert all(c.status == "ok" for c in checks)
+    assert "daily budget setting" not in {c.name for c in checks}
+
+
+def test_api_key_without_a_daily_budget_fails_setting_and_policy(
+    gh: FakeGH, cp: FakeCplat, reports: WorkerReports
+) -> None:
+    cp.plan = None
+    cp.limit = 20.0
+    checks = by_name(run(settings(castline_claude_auth="api-key"), gh, cp, reports))
+    assert checks["daily budget setting"].status == "fail"
+    assert "CASTLINE_DAILY_BUDGET_USD" in checks["daily budget setting"].fix
+    assert checks["budget policy"].status == "fail"
+    assert checks["budget policy"].fix == (
+        "set budget to {mode: cost, usd_per_day: <daily budget>} in .platform/dispatch.yml "
+        f"of {LINE}, or re-run the install with its value"
+    )
+
+
+def test_each_policy_mismatch_gives_the_contract_fix(
+    gh: FakeGH, cp: FakeCplat, reports: WorkerReports
+) -> None:
+    api = settings(castline_claude_auth="api-key", castline_daily_budget_usd="20")
+    api_fix = (
+        f"set budget to {{mode: cost, usd_per_day: 20}} in .platform/dispatch.yml of {LINE}, "
+        "or re-run the install with its value"
+    )
+    cp.plan = None
+    cp.limit = 10.0
+    assert by_name(run(api, gh, cp, reports))["budget policy"].fix == api_fix
+    cp.limit = 20.0
+    assert by_name(run(api, gh, cp, reports))["budget policy"].status == "ok"
+    cp.plan = {"mode": "plan"}
+    cp.limit = None
+    assert by_name(run(api, gh, cp, reports))["budget policy"].fix == api_fix
+    cp.limit = 20.0
+    bad = by_name(run(settings(), gh, cp, reports))["budget policy"]
+    assert bad.fix == (
+        "set budget to {mode: plan} without usd_per_day, usd_per_month and tokens_per_day "
+        f"in .platform/dispatch.yml of {LINE}"
+    )
+
+
+def test_a_missing_auth_mode_fails_its_row_the_credential_and_the_policy(
+    gh: FakeGH, cp: FakeCplat, reports: WorkerReports
+) -> None:
+    checks = by_name(run(settings(castline_claude_auth=None), gh, cp, reports))
+    failing = {n for n, c in checks.items() if c.status == "fail"}
+    assert {"claude auth mode", "claude credential (control)", "budget policy"} <= failing
+    assert "daily budget setting" not in checks
+    assert checks["github app key"].status == "ok"
+    assert "CASTLINE_CLAUDE_AUTH" in checks["budget policy"].fix
+    assert "subscription or api-key" in checks["claude auth mode"].fix
+    assert checks["claude credential (control)"].fix == (
+        "set CASTLINE_CLAUDE_AUTH first, then the credential of that mode"
+    )
 
 
 def test_a_replaced_worker_is_not_checked(tmp_path: Path) -> None:
